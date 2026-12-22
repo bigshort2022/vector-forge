@@ -1,0 +1,8 @@
+{
+  "shapes": [
+    { "type": "polygon", "points": [50,6, 90,29, 50,52, 10,29], "fill": "#55d5ce" },
+    { "type": "polygon", "points": [10,34, 48,56, 48,94, 10,72], "fill": "#3374dc" },
+    { "type": "polygon", "points": [52,56, 90,34, 90,72, 52,94], "fill": "#5641be" },
+    { "type": "circle", "points": [50,29,7], "fill": "#ffffff" }
+  ]
+}
