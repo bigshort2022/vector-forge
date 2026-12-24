@@ -109,7 +109,7 @@ No packages are added.
 2. `POST /v1/chat/completions` with `structured_outputs`, which fails if the schema cannot be enforced.
 3. Read only the final answer. Reasoning is never parsed or printed.
 
-The schema for oMLX sets the exact number of points each shape type allows. The renderer still checks bounds and area. The address is fixed, redirects are errors, and each request times out after 10 minutes.
+The schema for oMLX sets the exact number of points each shape type allows. The renderer still checks bounds and area. The address is fixed, redirects are errors, and each request times out after 10 minutes. A server that sends nothing at all fails after 5 minutes, because Node's `fetch` gives up by itself; oMLX normally sends keep-alive data while it works.
 
 ### Errors
 
@@ -118,12 +118,13 @@ Every case exits with code 1, writes nothing to standard output, and never retri
 | Case | Message |
 |---|---|
 | Server not running | Start oMLX on `127.0.0.1:8000` |
-| No key, or a rejected key | Says which |
+| No key, a key with invalid characters, or a rejected key | Says which, without showing the key |
 | Model not listed | Names the model |
-| Server busy | Try again shortly |
+| Server unavailable (HTTP 503) | The server's reason, or "busy, try again shortly" when it gives none |
 | Schema not enforceable, or any other server error | The server's reason, including errors sent as HTTP 200 |
 | Answer cut off | The design was incomplete; try a simpler brief |
 | Timeout | oMLX did not answer within 10 minutes |
+| Nothing received for 5 minutes | oMLX stopped responding |
 | Invalid scene | The existing validator message |
 
 ## 4. Measuring

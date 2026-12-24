@@ -32,10 +32,18 @@ async function ollama({model, messages, schema, request}) {
 }
 
 const omlxTimeout = 600_000;
+// Node's fetch gives up by itself after 5 minutes without headers or body data.
+const stalls = ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'];
+
+function reasonIn(body) {
+  const reason = body?.error?.message || body?.error || body?.detail;
+  return reason && (typeof reason === 'string' ? reason : JSON.stringify(reason));
+}
 
 export async function omlxCall(route, body) {
-  const key = process.env.OMLX_API_KEY;
+  const key = process.env.OMLX_API_KEY?.trim();
   if (!key) throw new Error('Set OMLX_API_KEY to the oMLX server key.');
+  if (/[^\x21-\x7e]/.test(key)) throw new Error('OMLX_API_KEY contains invalid characters.');
   try {
     const response = await call('oMLX', `http://127.0.0.1:8000/v1/${route}`, omlxTimeout, {
       method: body ? 'POST' : 'GET',
@@ -43,17 +51,21 @@ export async function omlxCall(route, body) {
       body: body && JSON.stringify(body),
     });
     if (response.status === 401 || response.status === 403) throw new Error('oMLX rejected OMLX_API_KEY.');
-    if (response.status === 503) throw new Error('oMLX is busy. Try again shortly.');
     const result = await response.json().catch(error => {
-      if (error.name === 'TimeoutError') throw error;
-      throw new Error(`oMLX returned HTTP ${response.status} without valid JSON.`);
+      if (error.name === 'TimeoutError' || stalls.includes(error.cause?.code)) throw error;
+      if (response.status !== 503) throw new Error(`oMLX returned HTTP ${response.status} without valid JSON.`);
     });
+    const reason = reasonIn(result);
+    if (response.status === 503) {
+      throw new Error(reason ? `oMLX is unavailable (HTTP 503): ${reason}` : 'oMLX is busy. Try again shortly.');
+    }
     // Slow requests commit to HTTP 200 early, so failures can also arrive in the body.
-    if (!response.ok || result.error) {
-      throw new Error(`oMLX returned an error (HTTP ${response.status}): ${result.error?.message ?? result.detail ?? 'no details'}`);
+    if (!response.ok || !result || result.error) {
+      throw new Error(`oMLX returned an error (HTTP ${response.status}): ${reason || 'no details'}`);
     }
     return result;
   } catch (error) {
+    if (stalls.includes(error.cause?.code)) throw new Error('oMLX stopped responding.');
     if (error.name === 'TimeoutError') throw new Error(`oMLX did not answer within ${omlxTimeout / 60_000} minutes.`);
     throw error;
   }
