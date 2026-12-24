@@ -1,0 +1,40 @@
+// Draws every brief in a set and appends one JSON line per run. Sequential on purpose: parallel runs change the timing.
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { parseArgs } from 'node:util';
+import { generate } from '../vector.mjs';
+
+const {values: v} = parseArgs({options: {
+  server: {type: 'string', default: 'omlx'}, model: {type: 'string'}, set: {type: 'string', default: 'tuning'},
+  repeat: {type: 'string', default: '1'}, temperature: {type: 'string'}, budget: {type: 'string'}, out: {type: 'string'},
+}});
+const briefs = JSON.parse(await readFile(new URL('briefs.json', import.meta.url), 'utf8'))[v.set];
+if (!v.model || !v.out || !briefs) {
+  console.error('usage: node bench/draw.mjs --model MODEL --out FILE [--server omlx|ollama] [--set tuning|holdout] [--repeat N] [--temperature T] [--budget TOKENS]');
+  process.exit(2);
+}
+const request = {
+  ...(v.temperature && {temperature: Number(v.temperature)}),
+  ...(v.budget && {thinking_budget: Number(v.budget)}),
+};
+await mkdir(dirname(v.out), {recursive: true});
+await writeFile(v.out, '', {flag: 'wx'}); // never overwrite earlier results
+let valid = 0, runs = 0;
+for (let repeat = 1; repeat <= Number(v.repeat); repeat++) {
+  for (const brief of briefs) {
+    const start = performance.now();
+    const row = {brief, repeat, server: v.server, model: v.model, request, at: new Date().toISOString()};
+    try {
+      const {scene, usage} = await generate(v.model, brief, {server: v.server, request});
+      Object.assign(row, {scene, usage});
+      valid++;
+    } catch (error) {
+      row.error = error.message;
+    }
+    row.seconds = (performance.now() - start) / 1000;
+    runs++;
+    await appendFile(v.out, JSON.stringify(row) + '\n');
+    console.log(`${row.error ? 'FAIL' : 'ok  '} ${row.seconds.toFixed(1)}s ${brief.slice(0, 60)}${row.error ? ` — ${row.error}` : ''}`);
+  }
+}
+console.log(`valid ${valid}/${runs}`);

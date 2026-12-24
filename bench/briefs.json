@@ -1,0 +1,34 @@
+{
+  "tuning": [
+    "A sailboat on the sea at sunset: a large orange sun behind a boat with two white triangular sails and a dark brown hull, with blue waves across the bottom",
+    "A snowy mountain range under a full moon, with a dark pine forest in front",
+    "A friendly fox head logo, front view, in orange and cream",
+    "A steaming coffee cup on a saucer, seen from the side",
+    "A red apple with a green leaf and a small highlight",
+    "A lighthouse on a cliff at night with its beam shining over the sea",
+    "A cactus in a terracotta pot",
+    "A rocket flying up past a ringed planet",
+    "A cosy cabin with smoke rising from its chimney in the snow",
+    "An owl sitting on a branch in front of the moon",
+    "A bicycle seen from the side",
+    "A bold geometric logo for a bakery, based on a loaf of bread",
+    "A hot air balloon with vertical stripes above green hills",
+    "A fish swimming to the left, with bubbles",
+    "An open book with a bookmark ribbon",
+    "A city skyline at dusk with lit windows"
+  ],
+  "holdout": [
+    "A penguin standing on an ice floe",
+    "A teapot pouring tea into a cup",
+    "A windmill in a field of tulips",
+    "A minimalist logo for a music app, based on a sound wave",
+    "A cat curled up asleep on a cushion",
+    "A desert with two pyramids and a low sun",
+    "A mushroom with a spotted red cap in the grass",
+    "A steam train seen from the side",
+    "An umbrella in the rain",
+    "A palm tree on a small island",
+    "A shield-shaped badge with a star in the middle",
+    "A bowl of ramen with chopsticks and half an egg"
+  ]
+}
