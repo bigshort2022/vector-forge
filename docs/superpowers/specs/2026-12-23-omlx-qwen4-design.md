@@ -1,6 +1,6 @@
 # oMLX and Qwen4 for Vector Forge and omp
 
-Status: design approved 2026-12-23; written spec awaiting review.
+Status: approved 2026-12-23, then revised after the [parameter investigation](../../plans/2026-12-23-omlx-qwen4-parameters-investigation.md).
 
 ## Goal
 
@@ -10,15 +10,14 @@ Run one local Qwen4 server on the 64 GB M4 Pro Mac that:
 - works as a coding model for omp;
 - can take on further uses by adding a profile, not another server.
 
-Baseline: in an informal test, `qwen2.5-coder:7b` produced 0 of 6 valid scenes from a loose sailboat brief. The drawing test below measures it again under controlled conditions.
-
 ### Not in this project
 
-- The "look and fix" loop. This project only decides whether to build it.
-- Training or distilling an adapter. This project only saves examples for it.
+- The "look and fix" loop. This project only decides whether to design it.
+- Training an adapter. This project only saves examples for it.
+- Moving hermes, zeroclaw, or omp's `qwen4-local` provider to the new server.
+- Changes to the older `com.omlx.qwen4` server, its weights, or its LaunchAgent.
 - Access from `m5` or any other machine.
-- Changes to `omp local`, PMQTU, or the Ollama installation.
-- PDF export.
+- Changes to `omp local`, PMQTU, or Ollama.
 
 ## Overview
 
@@ -36,44 +35,51 @@ oMLX profiles share the loaded model and overlay their settings per request.
 
 | Item | Value |
 |---|---|
-| oMLX | 0.8.9 Mac app, automatic updates off during measurement |
-| Model | `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` |
-| Revision | `b2ba2a33a33b9885ec2795ad418bcf54735499d1` (35.2 GB) |
+| oMLX | 0.8.9 release wheel for Python 3.12, checksum verified, with its `grammar` extra |
+| Location | `~/.omlx-forge` holds the install, model, cache, settings, and API key |
+| Model | `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`, 35.2 GB |
+| Revision | `b2ba2a33a33b9885ec2795ad418bcf54735499d1` |
 | Alias | `qwen4` |
 | Address | `127.0.0.1:8000`, API key required |
-| N-gram table | Always on SSD (`qwen4_ple_ssd_offload: true`) |
-| Memory limit | 40 GB |
-| SSD cache | Fixed 10 GB maximum, not `auto` |
+| Memory limit | 40 GB, custom tier |
+| N-gram table | On SSD (`qwen4_ple_ssd_offload: true`) |
+| SSD cache | 30 GB maximum; no in-memory cache |
 | Parallel requests | 4 maximum |
-| Speculative decoding | Off for the baseline |
+| Speculative decoding | MTP and DFlash explicitly off |
+| Trust Remote Code | Off |
 
 Rules:
 
-- Review any Python code in the pinned model revision before allowing oMLX to run it. Stop and report if it does anything beyond defining or loading the model.
-- Before each download, check that at least 25 GB will remain free after the download and the 10 GB cache.
-- The API key is read from `OMLX_API_KEY`. It is never committed, logged, or passed as a command-line argument by Vector Forge.
+- The server runs in a terminal through `scripts/omlx.sh start`. It refuses to start if port 8000 or 8080 is in use, because two loaded Qwen4 models leave too little memory.
+- Load-time settings (MTP, DFlash, adapters) are set on the model, never in a profile. Different values would reload the model when switching profiles.
+- If oMLX refuses to load the model's Python files, stop. Do not turn Trust Remote Code on, because that skips the hash check.
+- Before each download, check that at least 25 GB will remain free after the download and the 30 GB cache.
+- The API key is stored in `~/.omlx-forge/api-key`, readable only by the user. It is never committed, logged, or passed as a command-line argument.
 
 ## 2. Profiles
 
 | | `qwen4:design` | `qwen4:code` |
 |---|---|---|
 | Client | Vector Forge | omp |
-| Thinking | On, budget 4,000 tokens | On, model default |
-| Temperature | 0.3, matching the current Ollama request | Model default |
-| Output | Constrained by the scene JSON schema | Text and tool calls |
-| Context limit | 16K tokens | 64K tokens |
+| Temperature, top-p, top-k | 1.0, 0.95, 20 | 1.0, 0.95, 20 |
+| Min-p, presence, repetition | 0, 0, 1.0 | 0, 0, 1.0 |
+| Thinking | On, budget 4,000 tokens | Set by omp, budget 8,192 tokens |
+| Output limit, including thinking | 12,000 tokens | 16,384 tokens |
+| Prompt limit | 16,384 tokens | 98,304 tokens |
 
-omp gets a new provider entry for `qwen4:code`. Its current default model and the `omp local` profile do not change.
+Vector Forge sends no sampling values unless an experiment sets one. omp gets a new `qwen4-omlx` provider; its default model does not change.
 
-### First check: thinking with a schema
+### First check
 
-oMLX ignores the thinking budget when a bare JSON grammar applies from the first token. Its documentation says Qwen4 instead uses a native structural tag that allows thinking first. Before any Vector Forge code is written, send one request with the scene schema and confirm that:
+Before Vector Forge changes, `bench/first-check.mjs` must show that:
 
-1. reasoning is returned separately from the answer;
-2. the answer parses as JSON matching the schema;
-3. the thinking budget is respected.
+1. both profiles are listed, and a request without the key is refused;
+2. reasoning is returned separately, and the answer matches the schema;
+3. thinking stops at its budget and an answer still follows;
+4. a cut-off answer is reported as `length`;
+5. the format holds even when the prompt asks for prose.
 
-If any part fails, stop and revise this spec. Do not work around it silently.
+If any part fails, stop and revise this spec.
 
 ## 3. Vector Forge changes
 
@@ -83,133 +89,101 @@ If any part fails, stop and revise this spec. Do not work around it silently.
 node forge.mjs generate MODEL "design brief" [--json] [--server ollama|omlx]
 ```
 
-- `--server` defaults to `ollama`. Existing commands behave as before.
-- The two options may appear in either order after the brief.
-- An unknown option, repeated option, or unknown server prints the usage text and exits with code 2.
+- `--server` defaults to `ollama`. Existing commands and requests to Ollama do not change.
+- The options may appear in either order after the brief.
+- An unknown, repeated, or incomplete option prints usage and exits with code 2.
 
 ### Files
 
 | File | Responsibility |
 |---|---|
-| `vector.mjs` | Scene schema, instructions, validation, rendering, and `generate` |
-| `backends.mjs` (new) | One function per server: takes model, messages and schema; returns the answer text |
+| `vector.mjs` | Scene schemas, instructions, validation, rendering, and `generate` |
+| `backends.mjs` (new) | One function per server: takes a model, messages, and schema; returns the answer text and usage |
 | `forge.mjs` | Arguments, output, and error display |
 
-`generate(model, brief, server = 'ollama')` picks the backend, parses its answer, and renders it. Validation rules and SVG output do not change. No packages are added.
+No packages are added.
 
 ### oMLX requests
 
-1. `GET /v1/models`. The requested model must be listed before the brief is sent.
-2. `POST /v1/chat/completions` with the instructions, brief, JSON schema, `max_tokens: 8000`, and streaming off.
-3. Read only the final answer. Reasoning is never parsed as a scene or printed.
+1. `GET /v1/models`. The model must be listed before the brief is sent.
+2. `POST /v1/chat/completions` with `structured_outputs`, which fails if the schema cannot be enforced.
+3. Read only the final answer. Reasoning is never parsed or printed.
 
-The address is fixed to `http://127.0.0.1:8000`, redirects are errors, and each request times out after 5 minutes. The Ollama backend keeps its local-model checks, 3,000-token limit, and 2-minute timeout.
+The schema for oMLX sets the exact number of points each shape type allows. The renderer still checks bounds and area. The address is fixed, redirects are errors, and each request times out after 10 minutes.
 
 ### Errors
 
 Every case exits with code 1, writes nothing to standard output, and never retries or switches server or model.
 
-| Case | Message must say |
+| Case | Message |
 |---|---|
 | Server not running | Start oMLX on `127.0.0.1:8000` |
-| `OMLX_API_KEY` not set | Set `OMLX_API_KEY` |
-| HTTP 401 or 403 | The API key was rejected |
-| Model not listed | The model name, and that oMLX does not list it |
-| Answer cut off (`finish_reason: length`) | The design was incomplete; try a simpler brief |
-| Timeout | oMLX did not answer within 5 minutes |
+| No key, or a rejected key | Says which |
+| Model not listed | Names the model |
+| Server busy | Try again shortly |
+| Schema not enforceable, or any other server error | The server's reason, including errors sent as HTTP 200 |
+| Answer cut off | The design was incomplete; try a simpler brief |
+| Timeout | oMLX did not answer within 10 minutes |
 | Invalid scene | The existing validator message |
-
-### Offline tests
-
-The existing tests must pass. New tests use mocked responses to cover: a successful oMLX design; each error above; no brief sent when the model is not listed; reasoning kept out of the scene; and option parsing, including both option orders.
 
 ## 4. Measuring
 
-A new `bench.mjs` runs the drawing test and records ratings. Results go in `bench-results/`, which a new `.gitignore` excludes.
+Results go in `bench-results/`, which git ignores. Drawings run one at a time.
+
+### Speed and caching
+
+- Each speed run uses a real design request and an 18,000-token code prompt: one warm-up and five measured runs of each.
+- Caching uses three new 18,000-token prompts, each sent cold, repeated, and then with a different question.
+
+**Goal:** the first token arrives at least 5 times sooner for a repeated prompt. The different-question result is reported without a goal.
 
 ### Drawings
 
-Four fixed briefs, five runs each, for `qwen4:design` on oMLX and `qwen2.5-coder:7b` on Ollama:
+16 tuning briefs and 12 holdout briefs are fixed in `bench/briefs.json`. The holdouts are used only for the final decision.
 
-1. A sailboat on the sea at sunset: a large orange sun behind a boat with two white triangular sails and a dark brown hull, with blue waves across the bottom
-2. A snowy mountain range under a full moon, with a dark pine forest in front
-3. A friendly fox head logo, front view, in orange and cream
-4. A steaming coffee cup on a saucer, seen from the side
-
-For each run, save the brief, model, server, revision, settings, time taken, token counts, and either the scene or the error. `bench.mjs` then shows the valid drawings in a shuffled order with no model names and records a rating from 1 to 5 for each. Invalid runs count against validity and are not rated.
-
-**Goal:** at least 18 of 20 Qwen4 scenes are valid.
+1. **Temperature:** draw all 16 briefs twice at 1.0 and twice at 0.3. The user compares the first drawing of each brief, blind, in 16 pairs. Use 0.3 only if it wins at least 12.
+2. **Validity:** draw the 16 briefs once more at the chosen temperature, for 48 in total. **Goal:** at least 43 of 48 valid, and no brief that fails all three times.
+3. **Today's model:** draw the 16 briefs once with `qwen2.5-coder:7b` and compare validity only.
 
 ### Coding
 
-omp completes each task in a fresh throwaway copy of this repository using `qwen4:code`. Acceptance tests are written beforehand and kept outside the copy.
+omp attempts five tasks with `qwen4:code`, each in a throwaway copy without the docs, benchmarks, or git history. Hidden acceptance tests decide the result.
 
-1. Add an `ellipse` shape type.
-2. Add `--size N` to `render` to set the SVG width and height.
-3. Fix a deliberately introduced bug in curve point-count validation.
-4. Add a `validate FILE` command that prints nothing and exits 0 for a valid scene.
-5. Report every invalid shape in a scene instead of only the first.
-
-**Goal:** at least 4 of 5 tasks pass their acceptance tests and the existing tests.
-
-### Caching
-
-Send a 20,000-token prompt that is not in the cache, then send it again. Repeat with three different prompts and compare median time to first token.
-
-**Goal:** the repeat reaches its first token at least 5 times sooner.
+**Goal:** at least 4 of 5 pass. This checks that the setup works; it is too small to compare models.
 
 ## 5. Experiments
 
-Run these after the baseline, one change at a time. Return to the baseline settings before each one. Quality must not drop, checked only where the change could affect it:
+| Experiment | Runs | Adopt if |
+|---|---|---|
+| MTP | Off, MTP, DFlash2, off again | At least 10% faster on one workload with ranges that do not overlap, and no more than 3% slower on the other |
+| DFlash2, `incoai/Qwen4-35B-A3B-DFlash2` at `c5a9152602aa9af9165e518f1df3aa09688217fe` | Same | Same, and faster than MTP |
+| Thinking budget of 2,000 | Only if 10% or more of drawings use at least 2,000 thinking tokens: 32 drawings and 16 blind pairs | The 4,000 budget wins no more than 10 pairs |
 
-- **MTP, DFlash2, context compression, and parallel drawings:** no fewer valid scenes and no fewer coding tasks passed. No new ratings.
-- **Thinking budget:** no fewer valid scenes and no lower median rating.
-- **omp adapter:** no fewer coding tasks passed.
-- **oQ6e:** all three measures.
+Speed results count only if the two "off" runs agree within 3%. After adopting a drafter, rerun the first check.
 
-Only the thinking budget and oQ6e experiments need the user to rate more drawings, up to 20 each. After applying the experiments that pass, rerun the drawing and coding tests once with the combined settings. If quality drops, return to the baseline settings and report it.
+### Deferred
 
-| Experiment | Keep it if |
-|---|---|
-| Built-in speculative decoding (MTP) | Output is at least 10% faster |
-| DFlash2 drafter, `incoai/Qwen4-35B-A3B-DFlash2` | Output is at least 10% faster than the better of baseline and MTP |
-| Thinking budget of 2,000 | Median drawing time falls by at least 10% |
-| Context (KV cache) compression | Peak memory on a 64K-token prompt falls by at least 10% |
-| Four parallel drawings instead of one | Drawings per minute rise by at least 10% |
-| omp adapter, `wolfiesch/Qwen4-35B-A3B-omp-v3-lora` | Coding output tokens fall by at least 10% |
-| `mlx-community/Qwen4-35B-A3B-oQ6e-mtp` | At least 2 more valid scenes, a median rating at least 0.5 higher, or 1 more coding task passed |
-
-Notes:
-
-- Pinned revisions: DFlash2 `c5a9152602aa9af9165e518f1df3aa09688217fe`; omp adapter `06c6afa80e7f9954ed7d77d15aad0127a3293833`; oQ6e `d60cd0314fde847dc6e2eae7ed757006fefbb7ed`.
-- The adapter applies to coding only. If oMLX cannot limit it to `qwen4:code`, test it alone and report that before adopting it.
-- oQ6e is a 48.7 GB download and does not fit beside oQ4e. Run it last, and ask the user before deleting oQ4e.
-- An experiment that does not run on oMLX 0.8.9 is recorded as unsupported and skipped.
-
-These samples are small. The results guide choices for this Mac; they are not general claims about the models.
+- **oQ6e:** test it only if oQ4e shows a specific fault. Revision `d60cd0314fde847dc6e2eae7ed757006fefbb7ed`.
+- **omp adapter:** on 0.8.9 it would reload the model when switching profiles. Reconsider when oMLX can switch adapters per request for Qwen4.
 
 ## 6. Decision on the "look and fix" loop
 
-Use the final settings and check in this order:
+With the final settings, draw the 12 holdout briefs twice. The user grades each from 1 to 5, and invalid drawings count as failures.
 
-1. **Fewer than 18 of 20 valid:** improve the instructions and rerun the drawing test.
-2. **At least 18 valid, median rating below 4:** design the loop as a separate project.
-3. **At least 18 valid, median rating 4 or higher:** do not build it.
+| Drawings graded 4 or 5, of 24 | Decision |
+|---|---|
+| 11 or fewer | Design the loop as a separate project |
+| 12 to 17 | Try one round of written feedback on the failures by hand, then decide |
+| 18 or more | Do not build it |
+
+If the validity goal was missed, improve the instructions first.
 
 ## 7. Examples for later training
 
-`bench-results/` keeps each brief, scene, and rating together so the data can be reused. Consider a separate training project only when there are about 300 drawings rated 4 or 5 and a quality gap remains. The four test briefs must be left out of any training data.
+`bench-results/` keeps each brief, scene, and setting; grades are recorded in the results report. Consider a separate training project only with about 300 drawings graded 4 or 5 and a remaining quality gap. Keep both brief sets out of any training data.
 
-## 8. Order of work
+## 8. Undo
 
-1. Install oMLX, review the model code, download the model, and create the profiles.
-2. Run the thinking-with-schema check.
-3. Add the oMLX backend and offline tests to Vector Forge.
-4. Connect omp to `qwen4:code`.
-5. Add `bench.mjs`, then record the baseline.
-6. Run the experiments and apply the ones that pass.
-7. Make the "look and fix" decision and report the results.
-
-## 9. Undo
-
-Remove the oMLX app, its `~/.omlx` data, the downloaded models, and the omp provider entry. Vector Forge continues to work with Ollama, which stays the default.
+1. Stop the server and delete `~/.omlx-forge`.
+2. Restore omp's `models.yml` from its backup.
+3. Vector Forge continues to work with Ollama, which stays the default.
