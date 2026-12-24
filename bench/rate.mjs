@@ -47,14 +47,16 @@ console.log(`Open bench-results/rate.html (${shown.length} to rate).`);
 const input = createInterface({input: process.stdin, output: process.stdout});
 const lines = input[Symbol.asyncIterator]();
 const ask = async (question, pattern) => {
+  input.setPrompt(question); // so that editing a reply redraws the question
   for (;;) {
-    process.stdout.write(question);
+    if (!input.closed) input.prompt(); // piped replies can still be waiting after the input closes
     const {value, done} = await lines.next();
     if (done) throw new Error('Input ended before every drawing was rated.');
     if (pattern.test(value.trim())) return value.trim();
   }
 };
-const save = row => appendFile('bench-results/ratings.jsonl', JSON.stringify({mode, ...row}) + '\n');
+const session = new Date().toISOString(); // tells repeated sessions apart
+const save = row => appendFile('bench-results/ratings.jsonl', JSON.stringify({mode, session, ...row}) + '\n');
 if (mode === 'pairs') {
   const wins = {[files[0]]: 0, [files[1]]: 0, tie: 0};
   const record = async (brief, winner, mark) => {

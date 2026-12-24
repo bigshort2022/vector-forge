@@ -66,6 +66,7 @@ const rejects = (promise, message, text) => assert.rejects(promise, error => {
 const reply = (content, done_reason = 'stop') => Response.json({done: true, done_reason, eval_count: 9, message: {content}});
 for (const [name, response, error, text] of [
   ['unavailable service', new Response('', {status:503}), /503/],
+  ['unfinished reply', Response.json({done: false}), /^Ollama returned an incomplete design\. Try a simpler brief\.$/],
   ['truncated output', reply('{"sha', 'length'), /^Ollama returned an incomplete design\. Try a simpler brief\.$/, '{"sha'],
   ['empty output', reply(''), /JSON/, ''],
   ['non-JSON output', reply('<svg/>'), /JSON/, '<svg/>'],
@@ -185,6 +186,7 @@ for (const [name, response, error, text] of [
   ['null body', Response.json(null), /HTTP 200\): no details/],
   ['non-JSON body', new Response('<html>'), /HTTP 200 without valid JSON/],
   ['failure sent as HTTP 200', Response.json({error: {message: 'out of memory'}}), /out of memory/],
+  ['reply without choices', Response.json({choices: []}), /^oMLX returned no design\.$/],
   ['cut off while thinking', answer({content: '', reasoning_content: 'hmm'}, 'length'), /^oMLX returned an incomplete design\. Try a simpler brief\.$/, ''],
   ['empty answer', answer({content: ''}), /^oMLX returned no design\.$/, ''],
   ['non-JSON answer', answer({content: '<svg/>'}), /JSON/, '<svg/>'],

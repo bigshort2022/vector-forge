@@ -1,5 +1,5 @@
 // Draws every brief in a set and appends one JSON line per run. Sequential on purpose: parallel runs change the timing.
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DesignError } from '../backends.mjs';
@@ -10,7 +10,7 @@ const {values: v} = parseArgs({options: {
   repeat: {type: 'string', default: '1'}, temperature: {type: 'string'}, budget: {type: 'string'}, out: {type: 'string'},
 }});
 const briefs = JSON.parse(await readFile(new URL('briefs.json', import.meta.url), 'utf8'))[v.set];
-if (!v.model || !v.out || !briefs) {
+if (!v.model || !v.out || !briefs || !/^[1-9]\d*$/.test(v.repeat)) {
   console.error('usage: node bench/draw.mjs --model MODEL --out FILE [--server omlx|ollama] [--set tuning|holdout] [--repeat N] [--temperature T] [--budget TOKENS]');
   process.exit(2);
 }
@@ -33,6 +33,8 @@ for (let repeat = 1; repeat <= Number(v.repeat); repeat++) {
       // A setup or server failure says nothing about the model, so it must not count as an invalid drawing.
       if (!(error instanceof DesignError)) {
         console.error(`Stopped at "${brief}": ${error.message}`);
+        if (runs) console.error(`Kept ${runs} rows in ${v.out}. Use a new --out to run again.`);
+        else await rm(v.out);
         process.exit(1);
       }
       Object.assign(row, {error: error.message, usage: error.usage, text: error.text});

@@ -36,7 +36,9 @@ async function ollama({model, messages, schema, request}) {
     model, messages, stream: false, format: schema, options: {temperature: 0.3, num_predict: 3000, ...request},
   });
   const answer = {text: result.message?.content, usage: {completion_tokens: result.eval_count}};
-  if (!result.done || result.done_reason === 'length') throw new DesignError('Ollama returned an incomplete design. Try a simpler brief.', answer);
+  const incomplete = 'Ollama returned an incomplete design. Try a simpler brief.';
+  if (!result.done) throw new Error(incomplete);
+  if (result.done_reason === 'length') throw new DesignError(incomplete, answer);
   return answer;
 }
 
@@ -88,9 +90,11 @@ async function omlx({model, messages, strictSchema, request}) {
     model, messages, stream: false, structured_outputs: {json: strictSchema}, ...request,
   });
   const choice = result.choices?.[0];
-  const answer = {text: choice?.message?.content, usage: result.usage};
-  if (choice?.finish_reason === 'length') throw new DesignError('oMLX returned an incomplete design. Try a simpler brief.', answer);
-  if (!answer.text) throw new DesignError('oMLX returned no design.', answer);
+  const missing = 'oMLX returned no design.';
+  if (!choice) throw new Error(missing);
+  const answer = {text: choice.message?.content, usage: result.usage};
+  if (choice.finish_reason === 'length') throw new DesignError('oMLX returned an incomplete design. Try a simpler brief.', answer);
+  if (!answer.text) throw new DesignError(missing, answer);
   return answer;
 }
 

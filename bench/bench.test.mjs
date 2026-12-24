@@ -25,23 +25,45 @@ function sandbox(t, files = {}) {
   };
 }
 
+const usage = {completion_tokens: 9};
+const answer = (content, finish_reason = 'stop') => ({choices: [{message: {content}, finish_reason}], usage});
+const good = answer(JSON.stringify(sceneOf('#112233')));
+const outOfMemory = {error: {message: 'out of memory'}};
+const drawArgs = ['--model', 'm', '--set', 'holdout', '--out', 'out.jsonl'];
+// Gives these replies in order, then good ones, so carrying on after a failure would add rows.
+const serve = (...replies) => `const replies = ${JSON.stringify(replies)};
+  globalThis.fetch = async url => Response.json(url.endsWith('/models') ? {data: [{id: 'm'}]} : replies.shift() ?? ${JSON.stringify(good)});`;
+
 test('draw records failed designs, but stops at the first server failure without a row', t => {
   const {run, rows} = sandbox(t);
-  const usage = {completion_tokens: 9};
-  const answer = (content, finish_reason = 'stop') => ({choices: [{message: {content}, finish_reason}], usage});
-  const good = JSON.stringify(sceneOf('#112233'));
-  const replies = [answer(good), answer('{"sha', 'length'), answer('{"shapes":[]}'), {error: {message: 'out of memory'}}];
-  // Later requests would succeed, so carrying on after the failure would add rows.
-  const preload = `const replies = ${JSON.stringify(replies)};
-    globalThis.fetch = async url => Response.json(url.endsWith('/models') ? {data: [{id: 'm'}]} : replies.shift() ?? ${JSON.stringify(answer(good))});`;
-  const {status, stderr} = run('draw.mjs', ['--model', 'm', '--set', 'holdout', '--out', 'out.jsonl'], {preload});
+  const preload = serve(good, answer('{"sha', 'length'), answer('{"shapes":[]}'), outOfMemory);
+  const {status, stderr} = run('draw.mjs', drawArgs, {preload});
   assert.equal(status, 1);
-  assert.match(stderr, /out of memory/);
+  assert.match(stderr, /out of memory\nKept 3 rows in out\.jsonl\. Use a new --out/);
   assert.deepEqual(rows('out.jsonl').map(({scene, error, usage, text}) => ({scene, error, usage, text})), [
     {scene: sceneOf('#112233'), error: undefined, usage, text: undefined},
     {scene: undefined, error: 'oMLX returned an incomplete design. Try a simpler brief.', usage, text: '{"sha'},
     {scene: undefined, error: 'Expected an object containing only shapes (1–32)', usage, text: '{"shapes":[]}'},
   ]);
+});
+
+test('draw leaves no file when it stops before the first row', t => {
+  const {run, exists} = sandbox(t);
+  const {status, stderr} = run('draw.mjs', drawArgs, {preload: serve(outOfMemory)});
+  assert.equal(status, 1);
+  assert.match(stderr, /out of memory/);
+  assert.doesNotMatch(stderr, /Kept/);
+  assert(!exists('out.jsonl'));
+});
+
+test('draw needs a whole number of repeats, checked before the file is created', t => {
+  const {run, exists} = sandbox(t);
+  for (const repeat of ['0', '-1', '1.5', 'two', '']) {
+    const {status, stderr} = run('draw.mjs', [...drawArgs, `--repeat=${repeat}`], {preload: serve()});
+    assert.equal(status, 2, repeat);
+    assert.match(stderr, /^usage:/);
+    assert(!exists('out.jsonl'));
+  }
 });
 
 const [colorA, colorB] = ['#aaaaaa', '#bbbbbb'];
@@ -72,10 +94,13 @@ test('pairs saves every result, including the automatic ones', t => {
   const shown = page();
   const fileOf = {[colorA]: 'a.jsonl', [colorB]: 'b.jsonl'};
   const winners = [fileOf[shown[0].fills[0]], fileOf[shown[1].fills[1]], 'tie'];
-  assert.deepEqual(rows('bench-results/ratings.jsonl'), [
-    {mode: 'pairs', files, brief: 'four', winner: 'b.jsonl', invalid: true},
-    {mode: 'pairs', files, brief: 'five', winner: 'tie', invalid: true},
-    ...winners.map((winner, i) => ({mode: 'pairs', files, brief: shown[i].brief, winner})),
+  const saved = rows('bench-results/ratings.jsonl');
+  const [{session}] = saved;
+  assert(Date.parse(session));
+  assert.deepEqual(saved, [
+    {mode: 'pairs', session, files, brief: 'four', winner: 'b.jsonl', invalid: true},
+    {mode: 'pairs', session, files, brief: 'five', winner: 'tie', invalid: true},
+    ...winners.map((winner, i) => ({mode: 'pairs', session, files, brief: shown[i].brief, winner})),
   ]);
   const count = file => winners.filter(winner => winner === file).length;
   assert.match(stdout, new RegExp(`'a.jsonl': ${count('a.jsonl')}, 'b.jsonl': ${count('b.jsonl') + 1}, tie: 2 `));
@@ -84,17 +109,22 @@ test('pairs saves every result, including the automatic ones', t => {
 test('grade saves each answer as it is given and names it in the summary', t => {
   const colors = {[colorA]: 1, [colorB]: 2};
   const {run, rows, page} = sandbox(t, {'a.jsonl': [drawn('one', colorA), drawn('one', colorB, 2), invalid('two')]});
-  const expected = grades => page().slice(0, grades.length)
-    .map(({brief, fills: [fill]}, i) => ({mode: 'grade', file: 'a.jsonl', brief, repeat: colors[fill], grade: grades[i]}));
+  const expected = (session, grades) => page().slice(0, grades.length)
+    .map(({brief, fills: [fill]}, i) => ({mode: 'grade', session, file: 'a.jsonl', brief, repeat: colors[fill], grade: grades[i]}));
 
-  assert.equal(run('rate.mjs', ['grade', 'a.jsonl'], {input: '3\n'}).status, 1); // input ends early
-  const first = expected([3]);
-  assert.deepEqual(rows('bench-results/ratings.jsonl'), first);
+  const early = run('rate.mjs', ['grade', 'a.jsonl'], {input: '3\n'});
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /Input ended before every drawing was rated/);
+  const first = rows('bench-results/ratings.jsonl');
+  assert.deepEqual(first, expected(first[0].session, [3]));
 
   const {status, stdout, stderr} = run('rate.mjs', ['grade', 'a.jsonl'], {input: '5\n2\n'});
   assert.equal(status, 0, stderr);
-  const second = expected([5, 2]);
-  assert.deepEqual(rows('bench-results/ratings.jsonl'), [...first, ...second]);
+  const saved = rows('bench-results/ratings.jsonl');
+  const {session} = saved[1];
+  assert.notEqual(session, first[0].session);
+  const second = expected(session, [5, 2]);
+  assert.deepEqual(saved, [...first, ...second]);
   assert.match(stdout, /drawings: 3,\s+invalid: 1,\s+good: 1,/);
   for (const {brief, repeat, grade} of second) assert(stdout.includes(`{ brief: '${brief}', repeat: ${repeat}, grade: ${grade} }`), stdout);
 });
