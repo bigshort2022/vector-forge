@@ -185,5 +185,6 @@ If the validity goal was missed, improve the instructions first.
 ## 8. Undo
 
 1. Stop the server and delete `~/.omlx-forge`.
-2. Restore omp's `models.yml` from its backup.
-3. Vector Forge continues to work with Ollama, which stays the default.
+2. Delete `~/.omlx/bin/omlx-cluster-python` if it still points into `~/.omlx-forge`. oMLX writes it on each start, and the older server recreates it.
+3. Restore omp's `models.yml` from its backup.
+4. Vector Forge continues to work with Ollama, which stays the default.

@@ -1,5 +1,6 @@
 #!/bin/zsh
-# The oMLX server for Vector Forge and omp. Everything it owns lives in one folder.
+# The oMLX server for Vector Forge and omp. Its files live in one folder, except ~/.omlx/bin/omlx-cluster-python,
+# which oMLX also writes on each start.
 #   scripts/omlx.sh start                      run the server in this terminal (Ctrl-C stops it)
 #   scripts/omlx.sh admin METHOD PATH [JSON]   call its admin API
 set -eu
