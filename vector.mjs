@@ -1,4 +1,4 @@
-import { backends } from './backends.mjs';
+import { backends, DesignError } from './backends.mjs';
 
 const color = /^#[a-fA-F0-9]{6}$/;
 const maxShapes = 32;
@@ -99,6 +99,10 @@ export const messagesFor = brief => [{role: 'system', content: instructions}, {r
 export async function generate(model, brief, {server = 'ollama', request = {}} = {}) {
   if (!brief.trim() || !model.trim()) throw new Error('Provide a model name and a non-empty design brief.');
   const {text, usage} = await backends[server]({model, messages: messagesFor(brief), schema: format, strictSchema: strictFormat, request});
-  const scene = JSON.parse(text);
-  return {scene, svg: render(scene), usage};
+  try {
+    const scene = JSON.parse(text);
+    return {scene, svg: render(scene), usage};
+  } catch (error) {
+    throw new DesignError(error.message, {usage, text});
+  }
 }

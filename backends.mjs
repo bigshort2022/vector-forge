@@ -1,6 +1,14 @@
 // One function per local server. Each takes {model, messages, schema, request}
 // and returns {text, usage}. Neither server ever receives a brief before its model is checked.
 
+// The model answered, but not with a usable design. Any other error is a setup or server failure.
+export class DesignError extends Error {
+  constructor(message, {usage, text}) {
+    super(message);
+    Object.assign(this, {usage, text});
+  }
+}
+
 async function call(server, url, timeout, options) {
   try {
     return await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(timeout), ...options});
@@ -27,8 +35,9 @@ async function ollama({model, messages, schema, request}) {
   const result = await ollamaCall('chat', {
     model, messages, stream: false, format: schema, options: {temperature: 0.3, num_predict: 3000, ...request},
   });
-  if (!result.done || result.done_reason === 'length') throw new Error('Ollama returned an incomplete design. Try a simpler brief.');
-  return {text: result.message?.content, usage: {completion_tokens: result.eval_count}};
+  const answer = {text: result.message?.content, usage: {completion_tokens: result.eval_count}};
+  if (!result.done || result.done_reason === 'length') throw new DesignError('Ollama returned an incomplete design. Try a simpler brief.', answer);
+  return answer;
 }
 
 const omlxTimeout = 600_000;
@@ -79,9 +88,10 @@ async function omlx({model, messages, strictSchema, request}) {
     model, messages, stream: false, structured_outputs: {json: strictSchema}, ...request,
   });
   const choice = result.choices?.[0];
-  if (choice?.finish_reason === 'length') throw new Error('oMLX returned an incomplete design. Try a simpler brief.');
-  if (!choice?.message?.content) throw new Error('oMLX returned no design.');
-  return {text: choice.message.content, usage: result.usage};
+  const answer = {text: choice?.message?.content, usage: result.usage};
+  if (choice?.finish_reason === 'length') throw new DesignError('oMLX returned an incomplete design. Try a simpler brief.', answer);
+  if (!answer.text) throw new DesignError('oMLX returned no design.', answer);
+  return answer;
 }
 
 export const backends = {ollama, omlx};

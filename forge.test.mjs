@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { DesignError } from './backends.mjs';
 import { generate, render, strictFormat } from './vector.mjs';
 
 const dot = { type: 'circle', points: [50, 50, 10], fill: '#02aabb' };
@@ -55,14 +56,23 @@ test('do not transmit a brief to a cloud model or a cloud alias', async t => {
   assert.equal(fetch.mock.calls.length, 1);
 });
 
-for (const [name, response, error] of [
+// With text, expect a DesignError that carries it and the usage. Without, expect any other error.
+const rejects = (promise, message, text) => assert.rejects(promise, error => {
+  assert.match(error.message, message);
+  assert.equal(error instanceof DesignError, text !== undefined);
+  if (text !== undefined) assert.deepEqual([error.text, error.usage], [text, {completion_tokens: 9}]);
+  return true;
+});
+const reply = (content, done_reason = 'stop') => Response.json({done: true, done_reason, eval_count: 9, message: {content}});
+for (const [name, response, error, text] of [
   ['unavailable service', new Response('', {status:503}), /503/],
-  ['truncated output', Response.json({done:true, done_reason:'length', message:{content:'{}'}}), /incomplete/],
-  ['non-JSON output', Response.json({done:true, message:{content:'<svg/>'}}), /JSON/],
-  ['invalid design', Response.json({done:true, message:{content:'{"shapes":[]}'}}), /shapes/],
+  ['truncated output', reply('{"sha', 'length'), /^Ollama returned an incomplete design\. Try a simpler brief\.$/, '{"sha'],
+  ['empty output', reply(''), /JSON/, ''],
+  ['non-JSON output', reply('<svg/>'), /JSON/, '<svg/>'],
+  ['invalid design', reply('{"shapes":[]}'), /^Expected an object containing only shapes \(1–32\)$/, '{"shapes":[]}'],
 ]) test(name, async t => {
   offline(t, response);
-  await assert.rejects(generate('local', 'a cyan dot'), error);
+  await rejects(generate('local', 'a cyan dot'), error, text);
 });
 
 test('Ollama requests stay as they were', async t => {
@@ -162,7 +172,7 @@ test('oMLX: require a key before any request', async t => {
 const failed = code => new TypeError('fetch failed', {cause: {code}});
 const interrupted = error => new Response(new ReadableStream({start: controller => controller.error(error)}));
 const timedOut = new DOMException('timed out', 'TimeoutError');
-for (const [name, response, error] of [
+for (const [name, response, error, text] of [
   ['stopped server', failed('ECONNREFUSED'), /Start oMLX on 127\.0\.0\.1:8000/],
   ['rejected key', new Response('{}', {status: 401}), /rejected OMLX_API_KEY/],
   ['busy server', new Response('{}', {status: 503}), /busy/],
@@ -175,17 +185,18 @@ for (const [name, response, error] of [
   ['null body', Response.json(null), /HTTP 200\): no details/],
   ['non-JSON body', new Response('<html>'), /HTTP 200 without valid JSON/],
   ['failure sent as HTTP 200', Response.json({error: {message: 'out of memory'}}), /out of memory/],
-  ['cut off while thinking', answer({reasoning_content: 'hmm'}, 'length'), /incomplete/],
-  ['empty answer', answer({content: ''}), /no design/],
+  ['cut off while thinking', answer({content: '', reasoning_content: 'hmm'}, 'length'), /^oMLX returned an incomplete design\. Try a simpler brief\.$/, ''],
+  ['empty answer', answer({content: ''}), /^oMLX returned no design\.$/, ''],
+  ['non-JSON answer', answer({content: '<svg/>'}), /JSON/, '<svg/>'],
   ['timeout', timedOut, /within 10 minutes/],
   ['timeout while reading', interrupted(timedOut), /within 10 minutes/],
   ['silent server', failed('UND_ERR_HEADERS_TIMEOUT'), /stopped responding/],
   ['silence while reading', interrupted(failed('UND_ERR_BODY_TIMEOUT')), /stopped responding/],
-  ['invalid design', answer({content: '{"shapes":[]}'}), /shapes/],
+  ['invalid design', answer({content: '{"shapes":[]}'}), /^Expected an object containing only shapes \(1–32\)$/, '{"shapes":[]}'],
 ]) test(`oMLX: ${name}`, async t => {
   useKey(t, 'test-key');
   offlineOmlx(t, response);
-  await assert.rejects(omlx(), error);
+  await rejects(omlx(), error, text);
 });
 
 test('generate prints SVG, or the scene with --json', () => {

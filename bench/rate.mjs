@@ -1,5 +1,6 @@
 // Blind ratings. "pairs A B" compares two result files brief by brief; "grade FILE" scores each drawing from 1 to 5.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+// Each answer is appended to bench-results/ratings.jsonl as it is given.
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
 import { render } from '../vector.mjs';
 
@@ -23,15 +24,19 @@ ${items.map((item, i) => `<h2>${i + 1}. ${escape(item.brief)}</h2>${item.scenes.
 
 let items;
 if (mode === 'pairs') {
-  const [a, b] = await Promise.all(files.map(load));
-  items = a.filter(row => row.repeat === 1).map(row => {
-    const other = b.find(r => r.repeat === 1 && r.brief === row.brief);
-    if (!other) throw new Error(`Second file has no first run for: ${row.brief}`);
-    const sides = shuffle([{file: files[0], scene: row.scene}, {file: files[1], scene: other.scene}]);
+  const [a, b] = (await Promise.all(files.map(load))).map(rows => rows.filter(row => row.repeat === 1));
+  const partner = (row, rows, file) => {
+    const found = rows.find(other => other.brief === row.brief);
+    if (!found) throw new Error(`${file} has no first run for: ${row.brief}`);
+    return found;
+  };
+  for (const row of b) partner(row, a, files[0]);
+  items = a.map(row => {
+    const sides = shuffle([{file: files[0], scene: row.scene}, {file: files[1], scene: partner(row, b, files[1]).scene}]);
     return {brief: row.brief, files: sides.map(s => s.file), scenes: sides.map(s => s.scene)};
   });
 } else {
-  items = (await load(files[0])).map(row => ({brief: row.brief, scenes: [row.scene]}));
+  items = (await load(files[0])).map(row => ({brief: row.brief, repeat: row.repeat, scenes: [row.scene]}));
 }
 // An invalid drawing loses its pair, or gets no grade, without being shown.
 const shown = shuffle(items.filter(item => item.scenes.every(Boolean)));
@@ -49,20 +54,28 @@ const ask = async (question, pattern) => {
     if (pattern.test(value.trim())) return value.trim();
   }
 };
+const save = row => appendFile('bench-results/ratings.jsonl', JSON.stringify({mode, ...row}) + '\n');
 if (mode === 'pairs') {
   const wins = {[files[0]]: 0, [files[1]]: 0, tie: 0};
+  const record = async (brief, winner, mark) => {
+    wins[winner]++;
+    await save({files, brief, winner, ...mark});
+  };
   for (const item of items.filter(item => !item.scenes.every(Boolean))) {
-    const winner = item.scenes.findIndex(Boolean);
-    wins[winner < 0 ? 'tie' : item.files[winner]]++;
+    await record(item.brief, item.files[item.scenes.findIndex(Boolean)] ?? 'tie', {invalid: true});
   }
   for (const [i, item] of shown.entries()) {
     const reply = await ask(`${i + 1}. better: (l)eft, (r)ight or (t)ie? `, /^[lrt]$/);
-    wins[reply === 't' ? 'tie' : item.files[reply === 'l' ? 0 : 1]]++;
+    await record(item.brief, reply === 't' ? 'tie' : item.files[reply === 'l' ? 0 : 1]);
   }
   console.log(wins);
 } else {
   const grades = [];
-  for (const i of shown.keys()) grades.push(Number(await ask(`${i + 1}. score 1-5? `, /^[1-5]$/)));
-  console.log({drawings: items.length, invalid: items.length - shown.length, good: grades.filter(g => g >= 4).length, grades});
+  for (const [i, {brief, repeat}] of shown.entries()) {
+    const rated = {brief, repeat, grade: Number(await ask(`${i + 1}. score 1-5? `, /^[1-5]$/))};
+    await save({file: files[0], ...rated});
+    grades.push(rated);
+  }
+  console.log({drawings: items.length, invalid: items.length - shown.length, good: grades.filter(({grade}) => grade >= 4).length, grades});
 }
 input.close();

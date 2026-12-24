@@ -2,6 +2,7 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
+import { DesignError } from '../backends.mjs';
 import { generate } from '../vector.mjs';
 
 const {values: v} = parseArgs({options: {
@@ -29,7 +30,12 @@ for (let repeat = 1; repeat <= Number(v.repeat); repeat++) {
       Object.assign(row, {scene, usage});
       valid++;
     } catch (error) {
-      row.error = error.message;
+      // A setup or server failure says nothing about the model, so it must not count as an invalid drawing.
+      if (!(error instanceof DesignError)) {
+        console.error(`Stopped at "${brief}": ${error.message}`);
+        process.exit(1);
+      }
+      Object.assign(row, {error: error.message, usage: error.usage, text: error.text});
     }
     row.seconds = (performance.now() - start) / 1000;
     runs++;
