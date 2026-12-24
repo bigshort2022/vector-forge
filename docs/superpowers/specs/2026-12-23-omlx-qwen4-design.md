@@ -157,6 +157,7 @@ omp attempts five tasks with `qwen4:code`, each in a throwaway copy without the 
 | Experiment | Runs | Adopt if |
 |---|---|---|
 | DFlash2, `incoai/Qwen4-35B-A3B-DFlash2` at `c5a9152602aa9af9165e518f1df3aa09688217fe` | Off, DFlash2, off again | At least 10% faster on one workload with ranges that do not overlap, and no more than 3% slower on the other |
+| N-gram table in memory | One speed run, compared with the "off" runs | The user decides, from the speed gained and the extra memory used |
 | Thinking budget of 2,000 | Only if 10% or more of drawings use at least 2,000 thinking tokens: 32 drawings and 16 blind pairs | The 4,000 budget wins no more than 10 pairs |
 
 Speed results count only if the two "off" runs agree within 3%. After adopting a drafter, rerun the first check.
@@ -181,7 +182,7 @@ If the validity goal was missed, improve the instructions first.
 
 ## 7. Examples for later training
 
-`bench-results/` keeps each brief, scene, and setting; grades are recorded in the results report. Consider a separate training project only with about 300 drawings graded 4 or 5 and a remaining quality gap. Keep both brief sets out of any training data.
+`bench-results/` keeps each brief, scene, setting, and rating (`ratings.jsonl`). Consider a separate training project only with about 300 drawings graded 4 or 5 and a remaining quality gap. Keep both brief sets out of any training data.
 
 ## 8. Undo
 
