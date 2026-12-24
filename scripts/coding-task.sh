@@ -12,7 +12,11 @@ case ${1:-}:$# in
     cp $repo/{forge,vector,backends,forge.test}.mjs $repo/prism.json $dir
     if [[ $task == curve ]]; then # plant the bug
       sed -i '' 's/(p.length - 2) % 6/(p.length - 2) % 3/' $dir/vector.mjs
-      grep -q '(p.length - 2) % 3' $dir/vector.mjs || { echo "Could not plant the curve bug" >&2; exit 1; }
+      # Remove the one existing test that would reveal it.
+      sed -i '' "/^test('the strict schema and the renderer allow the same number of points'/,/^});/d" $dir/forge.test.mjs
+      if ! grep -q '(p.length - 2) % 3' $dir/vector.mjs || ! (cd $dir && node --test >/dev/null 2>&1); then
+        echo "Could not plant the curve bug" >&2; exit 1
+      fi
     fi
     print $task > $dir/.task
     git -C $dir init -q; git -C $dir add -A
