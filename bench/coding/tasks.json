@@ -1,0 +1,7 @@
+{
+  "ellipse": "Add an ellipse shape type to Vector Forge. Its points are [centerX, centerY, radiusX, radiusY], both radii must be at least 1, and it must fit inside the canvas like the other shapes. It renders as an SVG <ellipse> with cx, cy, rx, ry and fill. Update the schemas and the model instructions, and add a test.",
+  "size": "Add an optional --size N to the render command: node forge.mjs render FILE --size N. N is a whole number from 1 to 4096 and sets the SVG width and height; the viewBox stays 0 0 100 100. Without it the output must not change. Any other value prints usage and exits with code 2. Add a test.",
+  "curve": "Some malformed curves are accepted by render() and produce broken SVG paths, for example a curve with 5 or 11 numbers. Find the cause, fix it and add a regression test.",
+  "validate": "Add a command: node forge.mjs validate FILE. For a valid scene it prints nothing and exits 0. For an invalid scene or unreadable JSON it prints the reason to stderr, prints nothing to stdout, and exits 1. Update the usage text and add a test.",
+  "errors": "When a scene has several invalid shapes, render() reports only the first. Make the thrown error message name every invalid shape by its number, with its reason, in order. Scenes with one invalid shape must keep the current message. Add a test."
+}
