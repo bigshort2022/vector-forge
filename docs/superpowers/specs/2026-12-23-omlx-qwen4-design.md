@@ -1,6 +1,6 @@
 # oMLX and Qwen4 for Vector Forge and omp
 
-Status: approved 2026-12-23, then revised after the [parameter investigation](../../plans/2026-12-23-omlx-qwen4-parameters-investigation.md).
+Status: approved 2026-12-23, then revised after the [parameter investigation](../../plans/2026-12-23-omlx-qwen4-parameters-investigation.md) and again to use the Qwen4 weights already on this Mac.
 
 ## Goal
 
@@ -36,9 +36,9 @@ oMLX profiles share the loaded model and overlay their settings per request.
 | Item | Value |
 |---|---|
 | oMLX | 0.8.9 release wheel for Python 3.12, checksum verified, with its `grammar` extra |
-| Location | `~/.omlx-forge` holds the install, model, cache, settings, and API key |
-| Model | `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`, 35.2 GB |
-| Revision | `b2ba2a33a33b9885ec2795ad418bcf54735499d1` |
+| Location | `~/.omlx-forge` holds the install, a link to the model, the cache, settings, and API key |
+| Model | `mlx-community/Qwen4-35B-A3B-4bit-text`, already in `~/Models/qwen4/mlx-4bit-text` and used through a link |
+| Revision | `a273992c21ffb7ce7fdfd67c360a6497d5bb364f`; text only, with no image input or MTP head |
 | Alias | `qwen4` |
 | Address | `127.0.0.1:8000`, API key required |
 | Memory limit | 40 GB, custom tier |
@@ -155,15 +155,15 @@ omp attempts five tasks with `qwen4:code`, each in a throwaway copy without the 
 
 | Experiment | Runs | Adopt if |
 |---|---|---|
-| MTP | Off, MTP, DFlash2, off again | At least 10% faster on one workload with ranges that do not overlap, and no more than 3% slower on the other |
-| DFlash2, `incoai/Qwen4-35B-A3B-DFlash2` at `c5a9152602aa9af9165e518f1df3aa09688217fe` | Same | Same, and faster than MTP |
+| DFlash2, `incoai/Qwen4-35B-A3B-DFlash2` at `c5a9152602aa9af9165e518f1df3aa09688217fe` | Off, DFlash2, off again | At least 10% faster on one workload with ranges that do not overlap, and no more than 3% slower on the other |
 | Thinking budget of 2,000 | Only if 10% or more of drawings use at least 2,000 thinking tokens: 32 drawings and 16 blind pairs | The 4,000 budget wins no more than 10 pairs |
 
 Speed results count only if the two "off" runs agree within 3%. After adopting a drafter, rerun the first check.
 
 ### Deferred
 
-- **oQ6e:** test it only if oQ4e shows a specific fault. Revision `d60cd0314fde847dc6e2eae7ed757006fefbb7ed`.
+- **oQ4e with MTP:** download `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` (35.2 GB, revision `b2ba2a33a33b9885ec2795ad418bcf54735499d1`) only if drawings or code fall short, or if the look-and-fix loop is built, because the loop needs image input. MTP can be tested then.
+- **oQ6e:** test it only if oQ4e also shows a specific fault. Revision `d60cd0314fde847dc6e2eae7ed757006fefbb7ed`.
 - **omp adapter:** on 0.8.9 it would reload the model when switching profiles. Reconsider when oMLX can switch adapters per request for Qwen4.
 
 ## 6. Decision on the "look and fix" loop
