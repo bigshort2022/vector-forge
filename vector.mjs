@@ -1,3 +1,5 @@
+import { backends } from './backends.mjs';
+
 const color = /^#[a-fA-F0-9]{6}$/;
 const maxShapes = 32;
 const maxPoints = 64;
@@ -70,27 +72,33 @@ circle [centerX,centerY,radius]; rect [left,top,width,height]; polygon [x1,y1,x2
 curve [startX,startY,control1X,control1Y,control2X,control2Y,endX,endY,...] with one or more cubic segments, closed automatically.
 Use geometric shapes for lettering, no fonts or embedded images. Schema: ${JSON.stringify(format)}`;
 
-async function ollama(route, data) {
-  const response = await fetch(`http://127.0.0.1:11434/api/${route}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120_000),
-    headers: {'Content-Type':'application/json'}, body: JSON.stringify(data),
-  });
-  if (!response.ok) throw new Error(`Ollama ${route} returned HTTP ${response.status}. Check ollama list and the server.`);
-  return response.json();
-}
+// Valid lengths of points for each shape. JSON Schema cannot express bounds or area; render() checks those.
+const lengths = {
+  circle: [3],
+  rect: [4],
+  polygon: Array.from({length: 30}, (_, i) => 6 + 2*i),
+  curve: Array.from({length: 10}, (_, i) => 8 + 6*i),
+};
+const {items: shapeFormat} = format.properties.shapes;
+export const strictFormat = {
+  ...format,
+  properties: {shapes: {...format.properties.shapes, items: {
+    anyOf: types.map(type => ({
+      ...shapeFormat,
+      properties: {
+        type: {type: 'string', enum: [type]},
+        points: {anyOf: lengths[type].map(n => ({...shapeFormat.properties.points, minItems: n, maxItems: n}))},
+        fill: shapeFormat.properties.fill,
+      },
+    })),
+  }}},
+};
 
-export async function generate(model, brief) {
+export const messagesFor = brief => [{role: 'system', content: instructions}, {role: 'user', content: brief}];
+
+export async function generate(model, brief, {server = 'ollama', request = {}} = {}) {
   if (!brief.trim() || !model.trim()) throw new Error('Provide a model name and a non-empty design brief.');
-  const localOnly = 'Choose an installed local GGUF model, not a cloud model.';
-  if (/cloud/i.test(model)) throw new Error(localOnly);
-  // Check metadata before releasing the brief, including for renamed cloud models.
-  const info = await ollama('show', {model});
-  if (info.details?.format !== 'gguf' || info.remote_model || info.remote_host) throw new Error(localOnly);
-  const result = await ollama('chat', {
-    model, stream: false, format, options: { temperature: 0.3, num_predict: 3000 },
-    messages: [{role:'system', content:instructions}, {role:'user', content:brief}],
-  });
-  if (!result.done || result.done_reason === 'length') throw new Error('Ollama returned an incomplete design. Try a simpler brief.');
-  const scene = JSON.parse(result.message?.content);
-  return {scene, svg: render(scene)};
+  const {text, usage} = await backends[server]({model, messages: messagesFor(brief), schema: format, strictSchema: strictFormat, request});
+  const scene = JSON.parse(text);
+  return {scene, svg: render(scene), usage};
 }

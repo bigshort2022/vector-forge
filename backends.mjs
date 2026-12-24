@@ -1,0 +1,75 @@
+// One function per local server. Each takes {model, messages, schema, request}
+// and returns {text, usage}. Neither server ever receives a brief before its model is checked.
+
+async function call(server, url, timeout, options) {
+  try {
+    return await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(timeout), ...options});
+  } catch (error) {
+    if (error.cause?.code === 'ECONNREFUSED') throw new Error(`Start ${server} on ${new URL(url).host}.`);
+    throw error;
+  }
+}
+
+async function ollamaCall(route, data) {
+  const response = await call('Ollama', `http://127.0.0.1:11434/api/${route}`, 120_000, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+  });
+  if (!response.ok) throw new Error(`Ollama ${route} returned HTTP ${response.status}. Check ollama list and the server.`);
+  return response.json();
+}
+
+async function ollama({model, messages, schema, request}) {
+  const localOnly = 'Choose an installed local GGUF model, not a cloud model.';
+  if (/cloud/i.test(model)) throw new Error(localOnly);
+  // Check metadata before releasing the brief, including for renamed cloud models.
+  const info = await ollamaCall('show', {model});
+  if (info.details?.format !== 'gguf' || info.remote_model || info.remote_host) throw new Error(localOnly);
+  const result = await ollamaCall('chat', {
+    model, messages, stream: false, format: schema, options: {temperature: 0.3, num_predict: 3000, ...request},
+  });
+  if (!result.done || result.done_reason === 'length') throw new Error('Ollama returned an incomplete design. Try a simpler brief.');
+  return {text: result.message?.content, usage: {completion_tokens: result.eval_count}};
+}
+
+const omlxTimeout = 600_000;
+
+export async function omlxCall(route, body) {
+  const key = process.env.OMLX_API_KEY;
+  if (!key) throw new Error('Set OMLX_API_KEY to the oMLX server key.');
+  try {
+    const response = await call('oMLX', `http://127.0.0.1:8000/v1/${route}`, omlxTimeout, {
+      method: body ? 'POST' : 'GET',
+      headers: {Authorization: `Bearer ${key}`, ...(body && {'Content-Type': 'application/json'})},
+      body: body && JSON.stringify(body),
+    });
+    if (response.status === 401 || response.status === 403) throw new Error('oMLX rejected OMLX_API_KEY.');
+    if (response.status === 503) throw new Error('oMLX is busy. Try again shortly.');
+    const result = await response.json().catch(error => {
+      if (error.name === 'TimeoutError') throw error;
+      throw new Error(`oMLX returned HTTP ${response.status} without valid JSON.`);
+    });
+    // Slow requests commit to HTTP 200 early, so failures can also arrive in the body.
+    if (!response.ok || result.error) {
+      throw new Error(`oMLX returned an error (HTTP ${response.status}): ${result.error?.message ?? result.detail ?? 'no details'}`);
+    }
+    return result;
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error(`oMLX did not answer within ${omlxTimeout / 60_000} minutes.`);
+    throw error;
+  }
+}
+
+async function omlx({model, messages, strictSchema, request}) {
+  const {data} = await omlxCall('models');
+  if (!data?.some(entry => entry.id === model)) throw new Error(`oMLX does not list the model ${model}.`);
+  // structured_outputs fails with HTTP 400 when the schema cannot be enforced; response_format only warns.
+  const result = await omlxCall('chat/completions', {
+    model, messages, stream: false, structured_outputs: {json: strictSchema}, ...request,
+  });
+  const choice = result.choices?.[0];
+  if (choice?.finish_reason === 'length') throw new Error('oMLX returned an incomplete design. Try a simpler brief.');
+  if (!choice?.message?.content) throw new Error('oMLX returned no design.');
+  return {text: choice.message.content, usage: result.usage};
+}
+
+export const backends = {ollama, omlx};

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { generate, render } from './vector.mjs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { generate, render, strictFormat } from './vector.mjs';
 
 const dot = { type: 'circle', points: [50, 50, 10], fill: '#02aabb' };
 const scene = { shapes: [dot] };
@@ -63,4 +63,77 @@ for (const [name, response, error] of [
 ]) test(name, async t => {
   offline(t, response);
   await assert.rejects(generate('local', 'a cyan dot'), error);
+});
+
+const design = 'qwen4:design';
+function useKey(t, key) {
+  const before = process.env.OMLX_API_KEY;
+  process.env.OMLX_API_KEY = key;
+  t.after(() => { if (before === undefined) delete process.env.OMLX_API_KEY; else process.env.OMLX_API_KEY = before; });
+}
+function offlineOmlx(t, reply, models = [{id: design}]) {
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    assert.equal(request.headers.Authorization, 'Bearer test-key');
+    if (url === 'http://127.0.0.1:8000/v1/models') return Response.json({data: models});
+    assert.equal(url, 'http://127.0.0.1:8000/v1/chat/completions');
+    const body = JSON.parse(request.body);
+    assert.equal(body.messages.at(-1).content, 'a cyan dot');
+    assert.deepEqual(body.structured_outputs, {json: strictFormat});
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
+}
+const answer = (message, finish_reason = 'stop') => Response.json({choices: [{message, finish_reason}], usage: {completion_tokens: 9}});
+const omlx = () => generate(design, 'a cyan dot', {server: 'omlx'});
+
+test('oMLX: render the answer and ignore the reasoning', async t => {
+  useKey(t, 'test-key');
+  offlineOmlx(t, answer({content: JSON.stringify(scene), reasoning_content: '{"shapes":[]}'}));
+  const result = await omlx();
+  assert.deepEqual(result.scene, scene);
+  assert.equal(result.usage.completion_tokens, 9);
+});
+
+test('oMLX: do not send a brief to a model the server does not list', async t => {
+  useKey(t, 'test-key');
+  offlineOmlx(t, null, [{id: 'other'}]);
+  await assert.rejects(omlx(), /does not list the model qwen4:design/);
+  assert.equal(fetch.mock.calls.length, 1);
+});
+
+test('oMLX: require a key before any request', async t => {
+  useKey(t, '');
+  t.mock.method(globalThis, 'fetch', async () => assert.fail('no request expected'));
+  await assert.rejects(omlx(), /Set OMLX_API_KEY/);
+});
+
+const refused = Object.assign(new TypeError('fetch failed'), {cause: {code: 'ECONNREFUSED'}});
+for (const [name, response, error] of [
+  ['stopped server', refused, /Start oMLX on 127\.0\.0\.1:8000/],
+  ['rejected key', new Response('{}', {status: 401}), /rejected OMLX_API_KEY/],
+  ['busy server', new Response('{}', {status: 503}), /busy/],
+  ['unenforceable schema', Response.json({detail: 'Grammar compilation error'}, {status: 400}), /HTTP 400.*Grammar/],
+  ['failure sent as HTTP 200', Response.json({error: {message: 'out of memory'}}), /out of memory/],
+  ['cut off while thinking', answer({reasoning_content: 'hmm'}, 'length'), /incomplete/],
+  ['timeout', new DOMException('timed out', 'TimeoutError'), /within 10 minutes/],
+  ['invalid design', answer({content: '{"shapes":[]}'}), /shapes/],
+]) test(`oMLX: ${name}`, async t => {
+  useKey(t, 'test-key');
+  offlineOmlx(t, response);
+  await assert.rejects(omlx(), error);
+});
+
+test('generate options: either order works, anything else prints usage', () => {
+  const run = (...args) => spawnSync(process.execPath, ['forge.mjs', 'generate', 'm', 'brief', ...args], {
+    cwd: new URL('.', import.meta.url), encoding: 'utf8', env: {...process.env, OMLX_API_KEY: ''},
+  });
+  for (const args of [['--json', '--server', 'omlx'], ['--server', 'omlx', '--json'], ['--server', 'omlx']]) {
+    const {status, stdout, stderr} = run(...args);
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+    assert.match(stderr, /Set OMLX_API_KEY/);
+  }
+  for (const args of [['--server'], ['--server', 'other'], ['--server', 'toString'], ['--json', '--json'], ['--pdf']]) {
+    assert.equal(run(...args).status, 2, args.join(' '));
+  }
 });
