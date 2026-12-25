@@ -43,7 +43,7 @@ oMLX profiles share the loaded model and overlay their settings per request.
 | Address | `127.0.0.1:8000`, API key required |
 | Memory limit | 40 GB, custom tier |
 | N-gram table | On SSD (`qwen4_ple_ssd_offload: true`) |
-| SSD cache | 30 GB maximum; no in-memory cache |
+| SSD cache | 10 GB maximum; no in-memory cache |
 | Parallel requests | 4 maximum |
 | Speculative decoding | MTP and DFlash explicitly off |
 | Trust Remote Code | Off |
@@ -53,7 +53,7 @@ Rules:
 - The server runs in a terminal through `scripts/omlx.sh start`. It refuses to start if port 8000 or 8080 is in use, because two loaded Qwen4 models leave too little memory.
 - Load-time settings (MTP, DFlash, adapters) are set on the model, never in a profile. Different values would reload the model when switching profiles.
 - If oMLX refuses to load the model's Python files, stop. Do not turn Trust Remote Code on, because that skips the hash check.
-- Before each download, check that at least 25 GB will remain free after the download and the 30 GB cache.
+- Before each download, check that at least 25 GB will remain free after the download and the 10 GB cache.
 - The API key is stored in `~/.omlx-forge/api-key`, readable only by the user. It is never committed, logged, or passed as a command-line argument.
 
 ## 2. Profiles
@@ -63,7 +63,7 @@ Rules:
 | Client | Vector Forge | omp |
 | Temperature, top-p, top-k | 1.0, 0.95, 20 | 1.0, 0.95, 20 |
 | Min-p, presence, repetition | 0, 0, 1.0 | 0, 0, 1.0 |
-| Thinking | On, budget 4,000 tokens | Set by omp, budget 8,192 tokens |
+| Thinking | On, budget 2,000 tokens | Set by omp, budget 8,192 tokens |
 | Output limit, including thinking | 12,000 tokens | 16,384 tokens |
 | Prompt limit | 16,384 tokens | 98,304 tokens |
 
