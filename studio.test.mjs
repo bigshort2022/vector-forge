@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { appendFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { best } from './best.mjs';
 import { studio } from './studio.mjs';
 
@@ -82,11 +85,24 @@ const send = (server, {path = '/draw', method = 'POST', headers = {}, body = ''}
     });
   request.on('error', reject).end(body);
 });
-async function open(t) {
-  const server = await studio(0);
+function temporary(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'forge-'));
+  t.after(() => rmSync(folder, {recursive: true}));
+  return folder;
+}
+async function open(t, folder = temporary(t)) {
+  const server = await studio(0, folder);
   t.after(() => server.close());
   return server;
 }
+const post = async (server, path, body) => {
+  const {status, text} = await send(server, {path, body: JSON.stringify(body)});
+  return {status, events: text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))};
+};
+const get = async (server, path) => {
+  const {status, text} = await send(server, {method: 'GET', path});
+  return status === 200 ? JSON.parse(text) : status;
+};
 
 test('studio serves the page and streams a run', async t => {
   offline(t, [drawn(10), drawn(20)], [scored(3), scored(5)]);
@@ -101,34 +117,86 @@ test('studio serves the page and streams a run', async t => {
 });
 
 test('studio redraws a version with a change, keeping earlier changes', async t => {
-  const calls = offline(t, [drawn(10), drawn(20)], []);
+  const calls = offline(t, [drawn(5), drawn(10), drawn(20), drawn(30)], [scored(5)]);
   const server = await open(t);
-  const fix = async notes => {
-    const {status, text} = await send(server, {path: '/fix', body: JSON.stringify({brief: 'dot', scene: drawing(5), notes})});
-    assert.equal(status, 200);
-    return JSON.parse(text.trim().split('\n').at(-1));
-  };
-  const first = await fix(['make it bigger']);
-  assert.deepEqual([first.done, first.scene], [true, drawing(10)]);
+  const {id} = (await post(server, '/draw', {brief: 'dot', versions: 1})).events.find(event => event.done);
+  const fix = async (number, change) => (await post(server, '/fix', {id, number, change})).events.at(-1);
+  const first = await fix(1, 'make it bigger');
+  assert.deepEqual([first.done, first.number, first.from, first.scene], [true, 2, 1, drawing(10)]);
   assert.match(first.svg, /r="10"/);
-  await fix(['make it bigger', 'make it red']);
-  const [one, two] = calls.messages;
+  assert.equal((await fix(2, 'make it red')).number, 3);
+  const other = await fix(1, 'make it blue');
+  assert.deepEqual([other.number, other.from], [4, 1]);
+  const [, one, two, three] = calls.messages;
   assert.deepEqual(one.map(({role}) => role), ['system', 'user', 'assistant', 'user']);
   assert.deepEqual([one[1].content, JSON.parse(one[2].content)], ['dot', drawing(5)]);
   assert.match(one[3].content, /^Make this change to the drawing above: make it bigger\n/);
   assert.match(two[3].content, /keep them:\n- make it bigger\n\nMake this change to the drawing above: make it red\n/);
-  assert.equal(calls.judged, 0);
+  assert.match(three[3].content, /^Make this change to the drawing above: make it blue\n/);
 });
 
-test('studio refuses to fix without a valid drawing and change', async t => {
-  const calls = offline(t, [], []);
+test('studio refuses to fix without a saved drawing and a change', async t => {
+  const calls = offline(t, [drawn(5)], [scored(5)]);
   const server = await open(t);
-  const good = {brief: 'dot', scene: drawing(5), notes: ['bigger']};
-  for (const bad of [{brief: ' '}, {scene: undefined}, {scene: {shapes: []}}, {scene: drawing(90)}, {notes: undefined}, {notes: []}, {notes: 'bigger'}, {notes: ['bigger', ' ']}]) {
-    assert.equal((await send(server, {path: '/fix', body: JSON.stringify({...good, ...bad})})).status, 400, JSON.stringify(bad));
+  const {id} = (await post(server, '/draw', {brief: 'dot', versions: 1})).events.find(event => event.done);
+  const good = {id, number: 1, change: 'bigger'};
+  for (const bad of [{id: undefined}, {id: 'missing'}, {id: `../${id}`}, {number: 2}, {number: undefined}, {change: undefined}, {change: ' '}]) {
+    assert.equal((await post(server, '/fix', {...good, ...bad})).status, 400, JSON.stringify(bad));
   }
   assert.equal((await send(server, {path: '/fix', headers: {origin: 'https://example.com'}, body: JSON.stringify(good)})).status, 403);
-  assert.equal(calls.drawn, 0);
+  assert.equal(calls.drawn, 1);
+});
+
+test('history survives a restart, newest first, with scores and fixes', async t => {
+  offline(t, [drawn(5), drawn(6), drawn(7), drawn(8)], [scored(2), scored(4), scored(5)]);
+  const folder = temporary(t);
+  const before = await open(t, folder);
+  const live = (await post(before, '/draw', {brief: 'first', versions: 2})).events;
+  const {id} = live.find(event => event.done), {winner} = live.at(-1);
+  await new Promise(resolve => setTimeout(resolve, 5)); // ids are ordered by the millisecond
+  await post(before, '/draw', {brief: 'second', versions: 1});
+
+  const after = await open(t, folder);
+  const list = await get(after, '/history');
+  assert.deepEqual(list.map(({brief}) => brief), ['second', 'first']);
+  assert.equal(list[1].svg, live.find(event => event.done && event.version === winner).svg);
+  await post(after, '/fix', {id, number: 1, change: 'bigger'});
+  const saved = await get(after, `/history/${id}`);
+  assert.deepEqual([saved.brief, saved.versions], ['first', 2]);
+  assert.deepEqual(saved.events.slice(0, -1), live.filter(event => !event.thinking && !event.latest));
+  assert.deepEqual([saved.events.at(-1).number, saved.events.at(-1).change], [3, 'bigger']);
+  assert.match((await get(after, '/history'))[1].svg, /r="8"/);
+});
+
+test('history keeps the versions finished before a failure, and nothing when none is', async t => {
+  let fail;
+  offline(t, [drawn(5), () => new Promise(resolve => { fail = resolve; }), streamed('{')], [scored(5)]);
+  const server = await open(t);
+  const run = post(server, '/draw', {brief: 'dot', versions: 2});
+  while (!(await get(server, '/history')).length) await new Promise(resolve => setTimeout(resolve, 5));
+  fail(Response.json({error: {message: 'out of memory'}}, {status: 500}));
+  assert.match((await run).events.at(-1).failure, /out of memory/);
+  await post(server, '/draw', {brief: 'nothing', versions: 1});
+  const list = await get(server, '/history');
+  assert.deepEqual(list.map(({brief}) => brief), ['dot']);
+  assert.equal((await get(server, `/history/${list[0].id}`)).events.length, 1);
+});
+
+test('history skips damaged files and lines, and can still be added to', async t => {
+  offline(t, [drawn(5), drawn(9)], [scored(5)]);
+  const folder = temporary(t);
+  const server = await open(t, folder);
+  const {id} = (await post(server, '/draw', {brief: 'dot', versions: 1})).events.find(event => event.done);
+  writeFileSync(join(folder, 'broken.jsonl'), 'null\n{"bri');
+  writeFileSync(join(folder, '.DS_Store'), 'x');
+  appendFileSync(join(folder, readdirSync(folder).find(name => name.startsWith(id))), '\n{"done":true,"number":2,"from":1,"sce');
+  assert.equal((await post(server, '/fix', {id, number: 1, change: 'bigger'})).events.at(-1).number, 2);
+  assert.deepEqual((await get(server, '/history')).map(saved => saved.id), [id]);
+  assert.equal((await get(server, `/history/${id}`)).events.at(-1).change, 'bigger');
+  for (const path of ['/history/broken', '/history/missing', '/history/', '/history/..%2Fforge', `/history/../${id}`]) {
+    assert.equal(await get(server, path), 404, path);
+  }
+  assert.equal((await send(server, {method: 'GET', path: '/history', headers: {host: 'example.com'}})).status, 403);
 });
 
 test('studio reports a failure in the stream', async t => {
@@ -154,7 +222,7 @@ test('studio refuses other websites and bad requests without drawing', async t =
 
 test('studio says when it is already running', async t => {
   const server = await open(t);
-  await assert.rejects(studio(server.address().port), /may already be running: open http:\/\/127\.0\.0\.1:\d+\./);
+  await assert.rejects(studio(server.address().port, temporary(t)), /may already be running: open http:\/\/127\.0\.0\.1:\d+\./);
 });
 
 test('closing the page stops the drawing', async t => {

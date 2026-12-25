@@ -40,6 +40,13 @@
   .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
   .fix { margin-top: 1rem; }
   .fix button { margin-top: .6rem; }
+  #past { margin-top: 4rem; }
+  #past[inert] { opacity: .5; }
+  #past ol { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 1.5rem 1.25rem; }
+  #past a { display: block; color: inherit; text-decoration: none; font-size: .88rem; line-height: 1.35; }
+  #past a:hover .brief { text-decoration: underline; }
+  #past a[aria-current] .paper { outline: 4px solid var(--mark); }
+  .brief { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: .6rem; }
   .pen { fill: var(--mark); stroke: var(--ink); stroke-width: .35; }
   .handle { stroke: var(--ink); stroke-width: .35; }
   .new { animation: land .35s ease-out; }
@@ -60,9 +67,14 @@
 </form>
 <p id="status" role="status">Several versions are drawn at once. A second model then looks at them and picks the best match.</p>
 <ol id="sheets"></ol>
+<section id="past" hidden>
+  <h2>Earlier drawings</h2>
+  <ol></ol>
+</section>
 <script type="module">
   const form = document.querySelector('#ask'), stop = document.querySelector('#stop');
-  const status = document.querySelector('#status'), list = document.querySelector('#sheets');
+  const status = document.querySelector('#status'), list = document.querySelector('#sheets'), past = document.querySelector('#past');
+  const welcome = status.textContent;
   const ns = 'http://www.w3.org/2000/svg';
   let running;
 
@@ -73,10 +85,12 @@
   };
   const make = (name, properties) => Object.assign(document.createElement(name), properties);
 
-  function sheet(number) {
+  const parse = svg => document.importNode(new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement, true);
+
+  function sheet(number, state = 'Waiting') {
     const item = make('li', {}), paper = make('div', {className: 'paper'});
     const art = node('svg', {viewBox: '0 0 100 100', role: 'img', 'aria-label': `Version ${number}`}), pen = node('svg', {viewBox: '0 0 100 100', 'aria-hidden': 'true'});
-    const thoughts = make('p', {className: 'thoughts'}), title = make('h2', {textContent: `Version ${number}`}), note = make('p', {className: 'note', textContent: 'Waiting'});
+    const thoughts = make('p', {className: 'thoughts'}), title = make('h2', {textContent: `Version ${number}`}), note = make('p', {className: 'note', textContent: state});
     paper.append(art, pen, thoughts);
     item.append(paper, title, note);
     list.append(item);
@@ -85,10 +99,9 @@
 
   // The drawing only grows while it streams, so add just the new shapes.
   function show({art}, svg) {
-    const shapes = [...new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement.children];
-    for (const shape of shapes.slice(art.children.length)) {
+    for (const shape of [...parse(svg).children].slice(art.children.length)) {
       shape.classList.add('new');
-      art.append(document.importNode(shape, true));
+      art.append(shape);
     }
   }
 
@@ -135,9 +148,8 @@
     }
   }
 
-  // Adds the buttons of a finished version. drawing is {number, brief, scene, svg, notes}, notes being the changes made so far.
-  function offer({item}, drawing) {
-    const {number, brief, svg} = drawing;
+  // Adds the buttons of a finished version.
+  function offer({item}, brief, {id, number, svg}) {
     const actions = make('div', {className: 'actions'});
     const keep = make('button', {type: 'button', className: 'quiet', textContent: 'Save SVG'});
     keep.setAttribute('aria-label', `Save version ${number} as SVG`);
@@ -163,7 +175,7 @@
       const wanted = change.value.trim();
       if (running || !wanted) return;
       start(async signal => {
-        await redraw(drawing, wanted, signal);
+        await redraw(brief, id, number, wanted, signal);
         fix.reset();
         toggle(false);
       });
@@ -172,41 +184,46 @@
     item.append(actions, fix);
   }
 
-  async function redraw({number, brief, scene, notes: earlier}, change, signal) {
-    const next = list.children.length + 1, target = sheet(next), notes = [...earlier, change];
+  function finishFix(target, brief, event) {
+    draw(target, event);
+    target.title.textContent = `Version ${event.number}, a fix of version ${event.from}`;
+    target.art.setAttribute('aria-label', `Version ${event.number}`);
+    target.note.textContent = `Changed: ${event.change}`;
+    offer(target, brief, event);
+  }
+
+  async function redraw(brief, id, number, change, signal) {
+    const target = sheet(list.children.length + 1);
     target.title.textContent += `, a fix of version ${number}`;
     target.item.scrollIntoView({block: 'nearest'});
     status.textContent = `Redrawing version ${number}: ${change}`;
-    let finished = false;
+    let finished;
     try {
-      await stream('/fix', {brief, scene, notes}, signal, event => {
-        draw(target, event);
-        if (!event.done) return;
-        target.note.textContent = `Changed: ${change}`;
-        offer(target, {number: next, brief, scene: event.scene, svg: event.svg, notes});
-        finished = true;
+      await stream('/fix', {id, number, change}, signal, event => {
+        if (!event.done) return draw(target, event);
+        finishFix(target, brief, event);
+        finished = event.number;
       });
       if (!finished) throw new Error(lost);
     } catch (error) {
       target.item.remove(); // the request is still in its box, ready to try again
       throw error;
     }
-    status.textContent = `Version ${next} is ready. Compare it with version ${number}.`;
+    status.textContent = `Version ${finished} is ready. Compare it with version ${number}.`;
   }
 
-  async function run(brief, versions, signal) {
+  // Lays out empty sheets and returns a function that shows each event of a run on them, live or from the history.
+  function board(brief, versions, state) {
     list.replaceChildren();
-    const sheets = Array.from({length: versions}, (_, i) => sheet(i + 1));
-    let left = versions, finished = false;
-    status.textContent = `Drawing ${versions} versions.`;
-
-    await stream('/draw', {brief, versions}, signal, event => {
+    const sheets = Array.from({length: versions}, (_, i) => sheet(i + 1, state));
+    let left = versions;
+    return event => {
+      if (event.from) return finishFix(sheet(event.number), brief, event);
       if (event.winner !== undefined) {
         const chosen = sheets[event.winner];
         chosen.item.classList.add('chosen');
         chosen.title.textContent += ', the best match';
         status.textContent = `The judge chose version ${event.winner + 1}.`;
-        finished = true;
         return;
       }
       const target = sheets[event.version];
@@ -214,7 +231,7 @@
       else if (event.done || event.error) {
         if (event.done) {
           draw(target, event);
-          offer(target, {number: event.version + 1, brief, scene: event.scene, svg: event.svg, notes: []});
+          offer(target, brief, event);
         } else {
           target.thoughts.textContent = '';
           target.pen.replaceChildren();
@@ -225,8 +242,47 @@
         target.title.textContent += event.score ? `, ${event.score} out of 5` : '';
         target.note.textContent = event.reason;
       }
+    };
+  }
+
+  // The address holds the id of the drawing on the page, so reloading brings it back.
+  async function run(brief, versions, signal) {
+    const handle = board(brief, versions);
+    if (location.hash) history.pushState(null, '', '/');
+    status.textContent = `Drawing ${versions} versions.`;
+    let finished = false;
+    await stream('/draw', {brief, versions}, signal, event => {
+      handle(event);
+      if (event.id) history.replaceState(null, '', `#${event.id}`);
+      if (event.winner !== undefined) finished = true;
     });
     if (!finished) throw new Error(lost);
+  }
+
+  async function reopen(id, signal) {
+    list.replaceChildren();
+    const response = await online(fetch(`/history/${encodeURIComponent(id)}`, {signal}));
+    if (!response.ok) throw new Error('This drawing is no longer in the drawings folder.');
+    const {brief, versions, at, events} = await online(response.json());
+    form.elements.brief.value = brief;
+    events.forEach(board(brief, versions, 'Stopped before it was finished'));
+    status.textContent = `Drawn on ${new Date(at).toLocaleString([], {dateStyle: 'long', timeStyle: 'short'})}.`;
+  }
+
+  async function showPast() {
+    const response = await fetch('/history');
+    const items = (await response.json()).map(({id, brief, svg}) => {
+      const item = make('li', {}), link = make('a', {href: `#${id}`}), paper = make('div', {className: 'paper'});
+      if (location.hash === `#${id}`) link.setAttribute('aria-current', 'true');
+      const art = parse(svg);
+      art.setAttribute('aria-hidden', 'true');
+      paper.append(art);
+      link.append(paper, make('span', {className: 'brief', textContent: brief}));
+      item.append(link);
+      return item;
+    });
+    past.querySelector('ol').replaceChildren(...items);
+    past.hidden = !items.length;
   }
 
   const lost = 'The connection to Vector Forge was lost. Check its terminal.';
@@ -263,6 +319,7 @@
   function busy(work) {
     running = work;
     stop.hidden = !work;
+    past.inert = Boolean(work); // opening another drawing would end this one
     for (const button of list.querySelectorAll('.redraw')) button.disabled = Boolean(work);
   }
   async function start(work) {
@@ -275,7 +332,19 @@
       mine.abort();
       if (running === mine) status.textContent = error.name === 'AbortError' ? 'Stopped.' : error.message;
     }
-    if (running === mine) busy(undefined);
+    if (running !== mine) return;
+    busy(undefined);
+    showPast().catch(() => {}); // when the server is gone, the status already says so
+  }
+
+  // Opens the drawing in the address: after a reload, a click on an earlier drawing, or Back.
+  function visit() {
+    const id = location.hash.slice(1);
+    start(async signal => {
+      if (id) return reopen(id, signal);
+      list.replaceChildren();
+      status.textContent = welcome;
+    });
   }
 
   form.addEventListener('submit', event => {
@@ -284,5 +353,7 @@
     start(signal => run(data.get('brief').trim(), Number(data.get('versions')), signal));
   });
   stop.addEventListener('click', () => running?.abort());
+  addEventListener('hashchange', visit);
+  visit();
 </script>
 </html>

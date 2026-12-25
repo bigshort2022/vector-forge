@@ -1,12 +1,14 @@
 // A local page that shows several versions of a drawing appear shape by shape, then the judge choosing one.
-// Any version can then be redrawn with a change.
+// Any version can then be redrawn with a change. Finished drawings are kept in a folder and can be opened again.
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { best, maxVersions } from './best.mjs';
-import { generate, render } from './vector.mjs';
+import { openHistory } from './history.mjs';
+import { generate } from './vector.mjs';
 
 const model = 'qwen4:design';
-const maxBody = 20_000; // the largest drawing takes about 10,000
+const maxBody = 10_000;
 const headers = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
@@ -16,20 +18,25 @@ const headers = {
 const filled = text => typeof text === 'string' && text.trim() !== '';
 
 // Each route checks its input and returns the work to do, or nothing when the input is wrong.
-const routes = {
+const routesFor = history => ({
   '/draw': ({brief, versions}) => {
     if (!filled(brief) || !Number.isInteger(versions) || versions < 1 || versions > maxVersions) return;
-    return options => best(model, brief, versions, options);
+    const record = history.record(brief, versions);
+    return ({signal, onEvent}) => best(model, brief, versions, {
+      signal, onEvent: event => { if (!signal.aborted) onEvent(record(event)); },
+    });
   },
-  '/fix': ({brief, scene, notes}) => {
-    if (!filled(brief) || !Array.isArray(notes) || !notes.length || !notes.every(filled)) return;
-    render(scene); // throws when it is not a valid drawing
+  '/fix': ({id, number, change}) => {
+    if (!filled(id) || !filled(change)) return;
+    const drawing = history.version(id, number);
+    if (!drawing) return;
+    const {brief, scene, notes} = drawing;
     return async ({signal, onEvent}) => {
-      const fixed = await generate(model, brief, {server: 'omlx', signal, onProgress: onEvent, revise: {scene, notes}});
-      onEvent({done: true, svg: fixed.svg, scene: fixed.scene});
+      const fixed = await generate(model, brief, {server: 'omlx', signal, onProgress: onEvent, revise: {scene, notes: [...notes, change]}});
+      if (!signal.aborted) onEvent(history.addFix(id, number, change, fixed));
     };
   },
-};
+});
 
 async function answer(route, request, response) {
   let body = '';
@@ -54,7 +61,9 @@ async function answer(route, request, response) {
   response.end();
 }
 
-export function studio(port) {
+export function studio(port, folder = fileURLToPath(new URL('drawings', import.meta.url))) {
+  const history = openHistory(folder);
+  const routes = routesFor(history);
   const server = createServer(async (request, response) => {
     const {host, origin} = request.headers;
     // Other websites must not reach this server through the browser, by posting to it or by pointing a domain at 127.0.0.1.
@@ -63,6 +72,12 @@ export function studio(port) {
     if (request.method === 'GET' && request.url === '/') {
       const page = await readFile(new URL('studio.html', import.meta.url));
       return response.writeHead(200, {...headers, 'Content-Type': 'text/html; charset=utf-8'}).end(page);
+    }
+    const [, wanted] = request.url.match(/^\/history(?:\/([\w-]+))?$/) ?? [undefined, null];
+    if (request.method === 'GET' && wanted !== null) {
+      const found = wanted ? history.load(wanted) : history.list();
+      return found ? response.writeHead(200, {...headers, 'Content-Type': 'application/json'}).end(JSON.stringify(found))
+        : response.writeHead(404, headers).end();
     }
     if (request.method === 'POST' && Object.hasOwn(routes, request.url)) {
       return answer(routes[request.url], request, response).catch(() => response.destroy());
