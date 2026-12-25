@@ -110,6 +110,52 @@ test('pairs saves every result, including the automatic ones', t => {
   assert.match(stdout, new RegExp(`'a.jsonl': ${count('a.jsonl')}, 'b.jsonl': ${count('b.jsonl') + 1}, tie: 2 `));
 });
 
+test('judge shows each valid drawing with its brief, and scores invalid ones 1 without asking', t => {
+  const {run, rows} = sandbox(t, {
+    'a.jsonl': [drawn('one', colorA), invalid('two')],
+    'b.jsonl': [drawn('one', colorB), drawn('two', colorB)],
+  });
+  const preload = `import {appendFileSync} from 'node:fs';
+    const scores = [2, 5, 4];
+    globalThis.fetch = async (url, {body}) => {
+      const [image, text] = JSON.parse(body).messages[1].content;
+      const png = Buffer.from(image.image_url.url.replace('data:image/png;base64,', ''), 'base64');
+      appendFileSync('asked.jsonl', JSON.stringify([png.toString('latin1', 1, 4), text.text.match(/Description: (.*)/)[1]]) + '\\n');
+      return Response.json({choices: [{message: {content: '<think>ok</think>\\n<score>' + scores.shift() + '</score>'}}]});
+    };`;
+  const {status, stdout, stderr} = run('judge.mjs', ['score', 'a.jsonl', 'b.jsonl'], {preload});
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(rows('asked.jsonl'), [['PNG', 'one'], ['PNG', 'one'], ['PNG', 'two']]);
+  assert.match(stdout, /a\.jsonl: mean 1\.50, scored 4 or 5: 0\/2, invalid: 1/);
+  assert.match(stdout, /b\.jsonl: mean 4\.50, scored 4 or 5: 2\/2, invalid: 0/);
+  assert.match(stdout, /b\.jsonl against a\.jsonl: 3\.00 \(95% interval 3\.00 to 3\.00, 2 briefs\)/);
+});
+
+test('judge stops when the model gives no score from 1 to 5', t => {
+  const {run, exists} = sandbox(t, {'a.jsonl': [drawn('one', colorA)]});
+  for (const content of ['Looks good', '<score>7</score>', '']) {
+    const {status, stderr} = run('judge.mjs', ['score', 'a.jsonl'], {
+      preload: `globalThis.fetch = async () => Response.json(${JSON.stringify(answer(content))});`,
+    });
+    assert.equal(status, 1);
+    assert.match(stderr, /gave no score for "one"/);
+    assert(!exists('a.scores.json'));
+  }
+});
+
+test('agree compares the judge with the latest grades of that file', t => {
+  const grade = (brief, grade, session = 'new', file = 'a.jsonl') => ({mode: 'grade', session, file, brief, repeat: 1, grade});
+  const {run} = sandbox(t, {
+    'a.scores.json': [[['one', 5], ['two', 3], ['three', 3], ['four', 4]].map(([brief, score]) => ({brief, repeat: 1, score}))],
+    'ratings.jsonl': [grade('one', 1, 'old'), grade('one', 5), grade('two', 4), grade('three', 1), grade('four', 1), grade('one', 1, 'new', 'b.jsonl')],
+  });
+  const {status, stdout, stderr} = run('judge.mjs', ['agree', 'a.jsonl'], {preload: `import {mkdirSync, renameSync} from 'node:fs';
+    mkdirSync('bench-results'); renameSync('ratings.jsonl', 'bench-results/ratings.jsonl');`});
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /4 drawings\. Your mean 2\.75, the judge's 3\.75, typical gap 1\.50/);
+  assert.match(stdout, /Same order in 70% of 5 pairs/); // one-two, one-three, one-four agree; two-three ties; two-four is reversed
+});
+
 test('grade saves each answer as it is given and names it in the summary', t => {
   const colors = {[colorA]: 1, [colorB]: 2};
   const {run, rows, page} = sandbox(t, {'a.jsonl': [drawn('one', colorA), drawn('one', colorB, 2), invalid('two')]});

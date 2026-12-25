@@ -46,6 +46,44 @@ A 17,000-token prompt took 23–24 s the first time and 0.4 s when repeated with
 
 The validity goal (43 of 48, no brief failing every time) was met.
 
+## Drawing quality
+
+`bench/judge.mjs` scores each drawing from 1 to 5 for how well it matches its brief, using `Qwen3-VL-8B-Instruct-4bit` (revision `defcdea7`) and the prompt from [SVG-Score](https://arxiv.org/abs/2609.03806). Invalid drawings score 1.
+
+| Drawings | Mean | Scored 4 or 5 | Invalid |
+|---|---|---|---|
+| `qwen2.5-coder:7b`, tuning briefs | 1.25 | 1 of 16 | 9 |
+| Qwen4, budget 4,000, tuning briefs | 4.31 | 26 of 32 | 3 |
+| Qwen4, budget 2,000, tuning briefs | 4.72 | 30 of 32 | 0 |
+| Qwen4, budget 2,000, holdout briefs | 4.71 | 22 of 24 | 0 |
+| Qwen4, budget 2,000, hard briefs | 4.33 | 18 of 24 | 1 |
+| Control: Qwen4 drawings with the wrong brief | 1.38 | 0 of 16 | 0 |
+
+The 2,000 budget scored 0.44 higher than 4,000 (95% interval 0.03 to 0.88). That comes from its lack of invalid drawings: valid drawings alone averaged 4.72 and 4.66.
+
+What the judge can be trusted with, from comparing its scores with the drawings:
+
+- **Reliable:** missing or wrong subjects. It caught a cactus pot without a cactus, a train drawn as two lines and a missing white rook.
+- **Unreliable:** counts, small details and rough execution. It gave 5 to four birds with two upside down instead of one, and 5 and 3 to two nearly identical taxis.
+- **Little headroom:** most Qwen4 drawings score 5, so use the hard briefs to look for improvements.
+
+No person has graded these drawings yet, so agreement with the user is unknown.
+
+To run it again after a change, with new file names (`draw.mjs` never overwrites):
+
+```bash
+export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
+node bench/draw.mjs --model qwen4:design --set hard --repeat 2 --out bench-results/hard-2.jsonl
+node bench/judge.mjs score bench-results/hard.jsonl bench-results/hard-2.jsonl
+```
+
+To check the judge against your own grades:
+
+```bash
+node bench/rate.mjs grade bench-results/hard.jsonl   # then open bench-results/rate.html
+node bench/judge.mjs agree bench-results/hard.jsonl
+```
+
 ## Not done
 
 - **Look-and-fix loop:** undecided. It depends on the user's grades for the 24 holdout drawings, and the user skipped rating.
