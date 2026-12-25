@@ -194,6 +194,8 @@ for (const [name, response, error, text] of [
   ['timeout while reading', interrupted(timedOut), /within 10 minutes/],
   ['silent server', failed('UND_ERR_HEADERS_TIMEOUT'), /stopped responding/],
   ['silence while reading', interrupted(failed('UND_ERR_BODY_TIMEOUT')), /stopped responding/],
+  ['connection lost before the reply', failed('UND_ERR_SOCKET'), /connection to oMLX was lost/],
+  ['connection lost while reading', interrupted(failed('UND_ERR_SOCKET')), /connection to oMLX was lost/],
   ['invalid design', answer({content: '{"shapes":[]}'}), /^Expected an object containing only shapes \(1–32\)$/, '{"shapes":[]}'],
 ]) test(`oMLX: ${name}`, async t => {
   useKey(t, 'test-key');

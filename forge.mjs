@@ -6,12 +6,15 @@ const usage = `Vector Forge — Node 24, no packages required
 
   node forge.mjs generate MODEL "design brief" > mark.svg
   node forge.mjs generate MODEL "design brief" --json > mark.json
-  node forge.mjs generate MODEL "design brief" --server omlx > mark.svg
+  node forge.mjs generate qwen4:design "design brief" --server omlx > mark.svg
   node forge.mjs render mark.json > mark.svg
   node forge.mjs render prism.json > prism.svg
 
 Generate uses an installed local GGUF model in Ollama on 127.0.0.1:11434.
-With --server omlx it uses oMLX on 127.0.0.1:8000 and needs OMLX_API_KEY.
+With --server omlx it uses oMLX on 127.0.0.1:8000. Before generating:
+  scripts/omlx.sh start                            (in another terminal)
+  export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
+To install oMLX, follow Task 1 in docs/superpowers/plans/2026-12-23-omlx-qwen4.md.
 Render runs offline. Edit JSON shapes and render again to refine a design.
 Use new filenames: shell redirection overwrites existing files.`;
 

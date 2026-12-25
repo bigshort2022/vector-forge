@@ -10,7 +10,9 @@ const {values: v} = parseArgs({options: {
   repeat: {type: 'string', default: '1'}, temperature: {type: 'string'}, budget: {type: 'string'}, out: {type: 'string'},
 }});
 const briefs = JSON.parse(await readFile(new URL('briefs.json', import.meta.url), 'utf8'))[v.set];
-if (!v.model || !v.out || !briefs || !/^[1-9]\d*$/.test(v.repeat)) {
+// Checked here because NaN becomes null in JSON, and oMLX then silently uses the profile's value.
+if (!v.model || !v.out || !briefs || !/^[1-9]\d*$/.test(v.repeat)
+  || !/^\d+(\.\d+)?$/.test(v.temperature ?? '0') || !/^\d+$/.test(v.budget ?? '0')) {
   console.error('usage: node bench/draw.mjs --model MODEL --out FILE [--server omlx|ollama] [--set tuning|holdout] [--repeat N] [--temperature T] [--budget TOKENS]');
   process.exit(2);
 }

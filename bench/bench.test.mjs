@@ -56,11 +56,15 @@ test('draw leaves no file when it stops before the first row', t => {
   assert(!exists('out.jsonl'));
 });
 
-test('draw needs a whole number of repeats, checked before the file is created', t => {
+test('draw rejects invalid numbers before the file is created', t => {
   const {run, exists} = sandbox(t);
-  for (const repeat of ['0', '-1', '1.5', 'two', '']) {
-    const {status, stderr} = run('draw.mjs', [...drawArgs, `--repeat=${repeat}`], {preload: serve()});
-    assert.equal(status, 2, repeat);
+  for (const option of [
+    ...['0', '-1', '1.5', 'two', ''].map(value => `--repeat=${value}`),
+    ...['0,3', '-1', 'warm', ''].map(value => `--temperature=${value}`),
+    ...['2k', '-1', '1.5', ''].map(value => `--budget=${value}`),
+  ]) {
+    const {status, stderr} = run('draw.mjs', [...drawArgs, option], {preload: serve()});
+    assert.equal(status, 2, option);
     assert.match(stderr, /^usage:/);
     assert(!exists('out.jsonl'));
   }

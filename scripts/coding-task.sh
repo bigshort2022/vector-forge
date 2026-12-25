@@ -3,6 +3,7 @@
 #   scripts/coding-task.sh prepare TASK   make the copy, print its folder and the prompt
 #   scripts/coding-task.sh check DIR      run the hidden acceptance test and the copy's own tests
 set -eu
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE # otherwise git -C could commit to another repository
 repo=${0:A:h:h}
 case ${1:-}:$# in
   prepare:2)
@@ -24,6 +25,7 @@ case ${1:-}:$# in
     print -r -- $dir; print -r -- $prompt ;;
   check:2)
     dir=${2:A}; task=$(<$dir/.task)
+    trap 'rm -f $dir/acceptance.test.mjs' EXIT # later attempts must not find it
     cp $repo/bench/coding/$task.check.mjs $dir/acceptance.test.mjs
     cd $dir; node --test ;;
   *) echo "usage: $0 prepare TASK | check DIR" >&2; exit 2 ;;

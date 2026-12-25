@@ -24,7 +24,7 @@ case ${1:-} in
   admin)
     [[ $# -ge 3 ]] || { echo "usage: $0 admin METHOD PATH [JSON]" >&2; exit 2; }
     # The key goes through a file descriptor, so it never appears in the process list.
-    curl -sS --fail-with-body -X $2 -H @<(print -r -- "Authorization: Bearer $OMLX_API_KEY") \
+    curl -sS --noproxy '*' --fail-with-body -X $2 -H @<(print -r -- "Authorization: Bearer $OMLX_API_KEY") \
       -H 'Content-Type: application/json' ${4:+--data-raw} ${4:+"$4"} "http://127.0.0.1:8000/admin/api/$3" ;;
   *) echo "usage: $0 start | admin METHOD PATH [JSON]" >&2; exit 2 ;;
 esac

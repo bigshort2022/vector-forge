@@ -63,7 +63,7 @@ export async function omlxCall(route, body) {
     });
     if (response.status === 401 || response.status === 403) throw new Error('oMLX rejected OMLX_API_KEY.');
     const result = await response.json().catch(error => {
-      if (error.name === 'TimeoutError' || stalls.includes(error.cause?.code)) throw error;
+      if (!(error instanceof SyntaxError)) throw error;
       if (response.status !== 503) throw new Error(`oMLX returned HTTP ${response.status} without valid JSON.`);
     });
     const reason = reasonIn(result);
@@ -78,6 +78,7 @@ export async function omlxCall(route, body) {
   } catch (error) {
     if (stalls.includes(error.cause?.code)) throw new Error('oMLX stopped responding.');
     if (error.name === 'TimeoutError') throw new Error(`oMLX did not answer within ${omlxTimeout / 60_000} minutes.`);
+    if (error instanceof TypeError) throw new Error('The connection to oMLX was lost. Check its terminal.');
     throw error;
   }
 }
