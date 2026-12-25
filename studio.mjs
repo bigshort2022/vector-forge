@@ -1,35 +1,53 @@
 // A local page that shows several versions of a drawing appear shape by shape, then the judge choosing one.
+// Any version can then be redrawn with a change.
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { best, maxVersions } from './best.mjs';
+import { generate, render } from './vector.mjs';
 
 const model = 'qwen4:design';
-const maxBody = 10_000;
+const maxBody = 20_000; // the largest drawing takes about 10,000
 const headers = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
 };
 
-async function draw(request, response) {
+const filled = text => typeof text === 'string' && text.trim() !== '';
+
+// Each route checks its input and returns the work to do, or nothing when the input is wrong.
+const routes = {
+  '/draw': ({brief, versions}) => {
+    if (!filled(brief) || !Number.isInteger(versions) || versions < 1 || versions > maxVersions) return;
+    return options => best(model, brief, versions, options);
+  },
+  '/fix': ({brief, scene, notes}) => {
+    if (!filled(brief) || !Array.isArray(notes) || !notes.length || !notes.every(filled)) return;
+    render(scene); // throws when it is not a valid drawing
+    return async ({signal, onEvent}) => {
+      const fixed = await generate(model, brief, {server: 'omlx', signal, onProgress: onEvent, revise: {scene, notes}});
+      onEvent({done: true, svg: fixed.svg, scene: fixed.scene});
+    };
+  },
+};
+
+async function answer(route, request, response) {
   let body = '';
   for await (const chunk of request.setEncoding('utf8')) {
     body += chunk;
     if (body.length > maxBody) return response.writeHead(413, headers).end();
   }
-  let brief, versions;
+  let work;
   try {
-    ({brief, versions} = JSON.parse(body));
+    work = route(JSON.parse(body));
   } catch {}
-  if (typeof brief !== 'string' || !brief.trim() || !Number.isInteger(versions) || versions < 1 || versions > maxVersions) {
-    return response.writeHead(400, headers).end();
-  }
+  if (!work) return response.writeHead(400, headers).end();
   const closed = new AbortController(); // closing the page or pressing Stop ends the work in oMLX
   response.on('close', () => closed.abort());
   response.writeHead(200, {...headers, 'Content-Type': 'application/x-ndjson'});
   const send = event => { if (!closed.signal.aborted) response.write(JSON.stringify(event) + '\n'); };
   try {
-    await best(model, brief, versions, {signal: closed.signal, onEvent: send});
+    await work({signal: closed.signal, onEvent: send});
   } catch (error) {
     send({failure: error.message});
   }
@@ -46,7 +64,9 @@ export function studio(port) {
       const page = await readFile(new URL('studio.html', import.meta.url));
       return response.writeHead(200, {...headers, 'Content-Type': 'text/html; charset=utf-8'}).end(page);
     }
-    if (request.method === 'POST' && request.url === '/draw') return draw(request, response).catch(() => response.destroy());
+    if (request.method === 'POST' && Object.hasOwn(routes, request.url)) {
+      return answer(routes[request.url], request, response).catch(() => response.destroy());
+    }
     response.writeHead(404, headers).end();
   });
   return new Promise((resolve, reject) => {

@@ -21,7 +21,8 @@ With --server omlx it uses oMLX on 127.0.0.1:8000. Before generating:
   export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
 To install oMLX, follow Task 1 in docs/superpowers/plans/2026-12-23-omlx-qwen4.md.
 --best N draws 2 to ${maxVersions} versions and keeps the one a second local model says matches best.
-Studio shows that happening on http://127.0.0.1:${port}. Both need macOS and oMLX.
+Studio shows that happening on http://127.0.0.1:${port}, and redraws any version with a change
+you ask for. Both need macOS and oMLX.
 Render runs offline. Edit JSON shapes and render again to refine a design.
 Use new filenames: shell redirection overwrites existing files.`;
 

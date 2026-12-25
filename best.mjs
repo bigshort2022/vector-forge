@@ -5,7 +5,7 @@ import { generate } from './vector.mjs';
 export const maxVersions = 4; // the oMLX server runs at most this many requests at once
 
 // Draws several versions of a brief at once in oMLX and returns the one the judge likes best, with all versions.
-// onEvent receives {version, ...} with one of: thinking, or svg, shapes and latest while drawing; then done and svg, or error;
+// onEvent receives {version, ...} with one of: thinking, or svg, shapes and latest while drawing; then done, svg and scene, or error;
 // then score, weighted and reason. The last event is {winner}.
 export async function best(model, brief, versions, {request, signal, onEvent = () => {}} = {}) {
   const stop = new AbortController(); // a server failure in one version ends the others
@@ -23,7 +23,7 @@ export async function best(model, brief, versions, {request, signal, onEvent = (
       const {scene, svg, usage} = await generate(model, brief, {
         server: 'omlx', request, signal: signals, onProgress: progress => onEvent({version, ...progress}),
       });
-      onEvent({version, done: true, svg});
+      onEvent({version, done: true, svg, scene});
       return {scene, svg, usage};
     } catch (error) {
       if (!(error instanceof DesignError)) throw error;

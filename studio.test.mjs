@@ -18,10 +18,11 @@ const scored = (score, odds = {[score]: 1}) => Response.json({choices: [{
 
 // Replies to drawing requests and to judge requests, each in order. Which drawing is judged first varies.
 function offline(t, drawings, scores) {
-  const calls = {drawn: 0, judged: 0};
+  const calls = {drawn: 0, judged: 0, messages: []};
   t.mock.method(globalThis, 'fetch', async (url, {body, signal}) => {
     if (url.endsWith('/models')) return Response.json({data: [{id: 'm'}, {id: 'qwen4:design'}]});
-    const judging = JSON.parse(body).logprobs;
+    const {logprobs: judging, messages} = JSON.parse(body);
+    if (!judging) calls.messages.push(messages);
     const reply = judging ? scores[calls.judged++] : drawings[calls.drawn++];
     return typeof reply === 'function' ? reply(signal) : reply;
   });
@@ -97,6 +98,37 @@ test('studio serves the page and streams a run', async t => {
   assert.equal(status, 200);
   const events = text.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(events.at(-1), {winner: events.find(event => event.score === 5).version});
+});
+
+test('studio redraws a version with a change, keeping earlier changes', async t => {
+  const calls = offline(t, [drawn(10), drawn(20)], []);
+  const server = await open(t);
+  const fix = async notes => {
+    const {status, text} = await send(server, {path: '/fix', body: JSON.stringify({brief: 'dot', scene: drawing(5), notes})});
+    assert.equal(status, 200);
+    return JSON.parse(text.trim().split('\n').at(-1));
+  };
+  const first = await fix(['make it bigger']);
+  assert.deepEqual([first.done, first.scene], [true, drawing(10)]);
+  assert.match(first.svg, /r="10"/);
+  await fix(['make it bigger', 'make it red']);
+  const [one, two] = calls.messages;
+  assert.deepEqual(one.map(({role}) => role), ['system', 'user', 'assistant', 'user']);
+  assert.deepEqual([one[1].content, JSON.parse(one[2].content)], ['dot', drawing(5)]);
+  assert.match(one[3].content, /^Make this change to the drawing above: make it bigger\n/);
+  assert.match(two[3].content, /keep them:\n- make it bigger\n\nMake this change to the drawing above: make it red\n/);
+  assert.equal(calls.judged, 0);
+});
+
+test('studio refuses to fix without a valid drawing and change', async t => {
+  const calls = offline(t, [], []);
+  const server = await open(t);
+  const good = {brief: 'dot', scene: drawing(5), notes: ['bigger']};
+  for (const bad of [{brief: ' '}, {scene: undefined}, {scene: {shapes: []}}, {scene: drawing(90)}, {notes: undefined}, {notes: []}, {notes: 'bigger'}, {notes: ['bigger', ' ']}]) {
+    assert.equal((await send(server, {path: '/fix', body: JSON.stringify({...good, ...bad})})).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await send(server, {path: '/fix', headers: {origin: 'https://example.com'}, body: JSON.stringify(good)})).status, 403);
+  assert.equal(calls.drawn, 0);
 });
 
 test('studio reports a failure in the stream', async t => {

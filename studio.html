@@ -14,15 +14,17 @@
     margin: 0; min-height: 100vh; padding: 2.5rem clamp(1rem, 4vw, 4rem) 4rem;
     background: linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 40px 40px, linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 40px 40px;
   }
-  form { display: grid; grid-template-columns: minmax(0, 46rem) auto; gap: .75rem 1.25rem; align-items: end; justify-content: start; }
+  #ask { display: grid; grid-template-columns: minmax(0, 46rem) auto; gap: .75rem 1.25rem; align-items: end; justify-content: start; }
   label { font-weight: 600; }
-  textarea {
+  textarea, input {
     display: block; width: 100%; margin-top: .4rem; padding: .7rem .9rem; resize: vertical;
     font-family: inherit; font-size: 1.35rem; font-weight: 500; line-height: 1.35; color: var(--ink); background: var(--sheet); border: 0; border-radius: 3px;
   }
+  input { font-size: 1rem; }
   select, button { font-family: inherit; font-size: 1rem; font-weight: 600; height: 2.9rem; padding: 0 1rem; border: 0; border-radius: 3px; color: var(--ink); background: var(--chalk); }
   button { cursor: pointer; background: var(--mark); }
   button.quiet { background: var(--chalk); }
+  button:disabled { opacity: .5; cursor: default; }
   .controls { display: flex; gap: .6rem; }
   :focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; }
   #status { margin: 1.6rem 0 1rem; min-height: 1.5rem; max-width: 46rem; }
@@ -35,16 +37,18 @@
   .note { margin: 0; font-size: .92rem; }
   .chosen .paper { outline-color: var(--mark); }
   .chosen h2 { color: var(--mark); }
-  li button { margin-top: .8rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+  .fix { margin-top: 1rem; }
+  .fix button { margin-top: .6rem; }
   .pen { fill: var(--mark); stroke: var(--ink); stroke-width: .35; }
   .handle { stroke: var(--ink); stroke-width: .35; }
   .new { animation: land .35s ease-out; }
   @keyframes land { from { opacity: 0; } }
-  @media (max-width: 900px) { #sheets { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; } form { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { #sheets { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; } #ask { grid-template-columns: 1fr; } }
   @media (max-width: 480px) { #sheets { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .new { animation: none; } .paper { transition: none; } }
 </style>
-<form>
+<form id="ask">
   <label>What should Qwen4 draw?
     <textarea name="brief" rows="2" maxlength="2000" required>A snowman with four buttons, a purple scarf and a top hat, holding a broom in one hand</textarea>
   </label>
@@ -57,7 +61,7 @@
 <p id="status" role="status">Several versions are drawn at once. A second model then looks at them and picks the best match.</p>
 <ol id="sheets"></ol>
 <script type="module">
-  const form = document.querySelector('form'), stop = document.querySelector('#stop');
+  const form = document.querySelector('#ask'), stop = document.querySelector('#stop');
   const status = document.querySelector('#status'), list = document.querySelector('#sheets');
   const ns = 'http://www.w3.org/2000/svg';
   let running;
@@ -113,14 +117,90 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // Shows one step of a version that is being drawn.
+  function draw(target, event) {
+    if (event.thinking) {
+      target.thoughts.textContent = event.thinking;
+      target.note.textContent = 'Thinking';
+      return;
+    }
+    target.thoughts.textContent = '';
+    show(target, event.svg);
+    if (event.latest) {
+      trace(target, event.latest);
+      target.note.textContent = `Drawing, ${event.shapes} ${event.shapes === 1 ? 'shape' : 'shapes'}`;
+    } else {
+      target.pen.replaceChildren();
+      target.note.textContent = 'Finished';
+    }
+  }
+
+  // Adds the buttons of a finished version. drawing is {number, brief, scene, svg, notes}, notes being the changes made so far.
+  function offer({item}, drawing) {
+    const {number, brief, svg} = drawing;
+    const actions = make('div', {className: 'actions'});
+    const keep = make('button', {type: 'button', className: 'quiet', textContent: 'Save SVG'});
+    keep.setAttribute('aria-label', `Save version ${number} as SVG`);
+    keep.onclick = () => save(svg, brief);
+    const open = make('button', {type: 'button', className: 'quiet', textContent: 'Fix this one'});
+    open.setAttribute('aria-label', `Fix version ${number}`);
+    open.setAttribute('aria-expanded', 'false');
+    const fix = make('form', {className: 'fix', hidden: true});
+    const label = make('label', {textContent: `What should change in version ${number}?`});
+    const change = make('input', {name: 'change', required: true, maxLength: 300, autocomplete: 'off', placeholder: 'Put the broom in its hand'});
+    label.append(change);
+    fix.append(label, make('button', {className: 'redraw', textContent: 'Redraw', disabled: Boolean(running)}));
+    const toggle = shown => {
+      fix.hidden = !shown;
+      open.setAttribute('aria-expanded', String(shown));
+    };
+    open.onclick = () => {
+      toggle(fix.hidden);
+      if (!fix.hidden) change.focus();
+    };
+    fix.onsubmit = event => {
+      event.preventDefault();
+      const wanted = change.value.trim();
+      if (running || !wanted) return;
+      start(async signal => {
+        await redraw(drawing, wanted, signal);
+        fix.reset();
+        toggle(false);
+      });
+    };
+    actions.append(keep, open);
+    item.append(actions, fix);
+  }
+
+  async function redraw({number, brief, scene, notes: earlier}, change, signal) {
+    const next = list.children.length + 1, target = sheet(next), notes = [...earlier, change];
+    target.title.textContent += `, a fix of version ${number}`;
+    target.item.scrollIntoView({block: 'nearest'});
+    status.textContent = `Redrawing version ${number}: ${change}`;
+    let finished = false;
+    try {
+      await stream('/fix', {brief, scene, notes}, signal, event => {
+        draw(target, event);
+        if (!event.done) return;
+        target.note.textContent = `Changed: ${change}`;
+        offer(target, {number: next, brief, scene: event.scene, svg: event.svg, notes});
+        finished = true;
+      });
+      if (!finished) throw new Error(lost);
+    } catch (error) {
+      target.item.remove(); // the request is still in its box, ready to try again
+      throw error;
+    }
+    status.textContent = `Version ${next} is ready. Compare it with version ${number}.`;
+  }
+
   async function run(brief, versions, signal) {
     list.replaceChildren();
     const sheets = Array.from({length: versions}, (_, i) => sheet(i + 1));
     let left = versions, finished = false;
     status.textContent = `Drawing ${versions} versions.`;
 
-    const handle = event => {
-      if (event.failure) throw new Error(event.failure);
+    await stream('/draw', {brief, versions}, signal, event => {
       if (event.winner !== undefined) {
         const chosen = sheets[event.winner];
         chosen.item.classList.add('chosen');
@@ -130,66 +210,78 @@
         return;
       }
       const target = sheets[event.version];
-      if (event.thinking) {
-        target.thoughts.textContent = event.thinking;
-        target.note.textContent = 'Thinking';
-      } else if (event.latest) {
-        target.thoughts.textContent = '';
-        show(target, event.svg);
-        trace(target, event.latest);
-        target.note.textContent = `Drawing, ${event.shapes} ${event.shapes === 1 ? 'shape' : 'shapes'}`;
-      } else if (event.done || event.error) {
-        target.thoughts.textContent = '';
-        target.pen.replaceChildren();
+      if (event.thinking || event.latest) draw(target, event);
+      else if (event.done || event.error) {
         if (event.done) {
-          show(target, event.svg);
-          target.note.textContent = 'Finished';
-          const button = make('button', {type: 'button', className: 'quiet', textContent: 'Save SVG'});
-          button.setAttribute('aria-label', `Save version ${event.version + 1} as SVG`);
-          button.onclick = () => save(event.svg, brief);
-          target.item.append(button);
-        } else target.note.textContent = `Not a valid drawing. ${event.error}`;
+          draw(target, event);
+          offer(target, {number: event.version + 1, brief, scene: event.scene, svg: event.svg, notes: []});
+        } else {
+          target.thoughts.textContent = '';
+          target.pen.replaceChildren();
+          target.note.textContent = `Not a valid drawing. ${event.error}`;
+        }
         if (!--left) status.textContent = 'All versions are drawn. The judge is comparing them with your description.';
       } else {
         target.title.textContent += event.score ? `, ${event.score} out of 5` : '';
         target.note.textContent = event.reason;
       }
-    };
+    });
+    if (!finished) throw new Error(lost);
+  }
 
-    const response = await fetch('/draw', {method: 'POST', body: JSON.stringify({brief, versions}), signal});
+  const lost = 'The connection to Vector Forge was lost. Check its terminal.';
+  // Browsers describe a lost connection in their own ways, such as "Load failed".
+  const online = work => work.catch(error => { throw error.name === 'AbortError' ? error : new Error(lost); });
+
+  // Sends a request and passes on each event as it arrives.
+  async function stream(path, body, signal, handle) {
+    const response = await online(fetch(path, {method: 'POST', body: JSON.stringify(body), signal}));
     if (!response.ok) throw new Error(`The request was refused (HTTP ${response.status}). Reload the page.`);
     let rest = '';
     for await (const text of readable(response.body.pipeThrough(new TextDecoderStream()))) {
       const lines = (rest + text).split('\n');
       rest = lines.pop();
-      for (const line of lines) handle(JSON.parse(line));
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.failure) throw new Error(event.failure);
+        handle(event);
+      }
     }
-    if (!finished) throw new Error('The connection to Vector Forge was lost. Check its terminal.');
   }
 
   // Safari cannot loop over a stream directly.
   async function* readable(stream) {
     const reader = stream.getReader();
     for (;;) {
-      const {value, done} = await reader.read();
+      const {value, done} = await online(reader.read());
       if (done) return;
       yield value;
     }
   }
 
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
+  // One piece of work runs at a time. Starting another ends it.
+  function busy(work) {
+    running = work;
+    stop.hidden = !work;
+    for (const button of list.querySelectorAll('.redraw')) button.disabled = Boolean(work);
+  }
+  async function start(work) {
     running?.abort();
-    const mine = running = new AbortController();
-    const data = new FormData(form);
-    stop.hidden = false;
+    const mine = new AbortController();
+    busy(mine);
     try {
-      await run(data.get('brief').trim(), Number(data.get('versions')), mine.signal);
+      await work(mine.signal);
     } catch (error) {
       mine.abort();
       if (running === mine) status.textContent = error.name === 'AbortError' ? 'Stopped.' : error.message;
     }
-    if (running === mine) stop.hidden = true;
+    if (running === mine) busy(undefined);
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    start(signal => run(data.get('brief').trim(), Number(data.get('versions')), signal));
   });
   stop.addEventListener('click', () => running?.abort());
 </script>

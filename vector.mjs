@@ -94,7 +94,19 @@ export const strictFormat = {
   }}},
 };
 
-export const messagesFor = brief => [{role: 'system', content: instructions}, {role: 'user', content: brief}];
+export const messagesFor = (brief, revise) => [
+  {role: 'system', content: instructions},
+  {role: 'user', content: brief},
+  ...(revise ? [{role: 'assistant', content: JSON.stringify(revise.scene)}, {role: 'user', content: changeRequest(revise.notes)}] : []),
+];
+
+// The last note is the new one. Earlier ones are repeated because they can contradict the brief.
+function changeRequest(notes) {
+  const earlier = notes.slice(0, -1);
+  return `${earlier.length ? `The drawing above already includes these changes, so keep them:\n${earlier.map(note => `- ${note}`).join('\n')}\n\n` : ''}\
+Make this change to the drawing above: ${notes.at(-1)}
+Redraw every shape the change affects. Copy all other shapes exactly as they are, in the same order. Return the complete drawing.`;
+}
 
 // Turns a growing answer into {thinking}, then {svg, shapes, latest} each time another shape is complete.
 function progress(onProgress) {
@@ -115,11 +127,11 @@ function progress(onProgress) {
   };
 }
 
-// onProgress works with oMLX only.
-export async function generate(model, brief, {server = 'ollama', request = {}, signal, onProgress} = {}) {
+// revise, {scene, notes}, changes an earlier drawing of the brief instead of starting again. onProgress works with oMLX only.
+export async function generate(model, brief, {server = 'ollama', request = {}, signal, onProgress, revise} = {}) {
   if (!brief.trim() || !model.trim()) throw new Error('Provide a model name and a non-empty design brief.');
   const {text, usage} = await backends[server]({
-    model, messages: messagesFor(brief), schema: format, strictSchema: strictFormat, request, signal,
+    model, messages: messagesFor(brief, revise), schema: format, strictSchema: strictFormat, request, signal,
     onDelta: onProgress && progress(onProgress),
   });
   try {
