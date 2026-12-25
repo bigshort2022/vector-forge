@@ -1,4 +1,4 @@
-// One function per local server. Each takes {model, messages, schema, request}
+// One function per local server. Each takes {model, messages, schema, request, signal}
 // and returns {text, usage}. Neither server ever receives a brief before its model is checked.
 
 // The model answered, but not with a usable design. Any other error is a setup or server failure.
@@ -9,9 +9,10 @@ export class DesignError extends Error {
   }
 }
 
-async function call(server, url, timeout, options) {
+async function call(server, url, timeout, {signal, ...options}) {
+  const signals = [AbortSignal.timeout(timeout), ...(signal ? [signal] : [])];
   try {
-    return await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(timeout), ...options});
+    return await fetch(url, {redirect: 'error', signal: AbortSignal.any(signals), ...options});
   } catch (error) {
     if (error.cause?.code === 'ECONNREFUSED') throw new Error(`Start ${server} on ${new URL(url).host}.`);
     throw error;
@@ -51,7 +52,35 @@ function reasonIn(body) {
   return reason && (typeof reason === 'string' ? reason : JSON.stringify(reason));
 }
 
-export async function omlxCall(route, body) {
+// Reads a streamed answer into the same form as a complete one.
+async function collect(response, onDelta) {
+  const message = {content: '', reasoning_content: ''};
+  let rest = '', finish_reason, usage;
+  for await (const text of response.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (rest + text).split('\n');
+    rest = lines.pop();
+    let changed = false;
+    for (const line of lines) {
+      if (!line.startsWith('data: ') || line.startsWith('data: [DONE]')) continue;
+      const chunk = JSON.parse(line.slice(6));
+      if (chunk.error) return chunk;
+      usage = chunk.usage ?? usage;
+      const choice = chunk.choices?.[0];
+      finish_reason = choice?.finish_reason ?? finish_reason;
+      for (const key of Object.keys(message)) {
+        if (!choice?.delta?.[key]) continue;
+        message[key] += choice.delta[key];
+        changed = true;
+      }
+    }
+    if (changed) onDelta(message);
+  }
+  if (!finish_reason) throw new TypeError('The stream ended early.');
+  return {choices: [{message, finish_reason}], usage};
+}
+
+// With onDelta, body.stream must be true; it receives the message so far.
+export async function omlxCall(route, body, {signal, onDelta} = {}) {
   const key = process.env.OMLX_API_KEY?.trim();
   if (!key) throw new Error('Set OMLX_API_KEY to the oMLX server key.');
   if (/[^\x21-\x7e]/.test(key)) throw new Error('OMLX_API_KEY contains invalid characters.');
@@ -60,9 +89,10 @@ export async function omlxCall(route, body) {
       method: body ? 'POST' : 'GET',
       headers: {Authorization: `Bearer ${key}`, ...(body && {'Content-Type': 'application/json'})},
       body: body && JSON.stringify(body),
+      signal,
     });
     if (response.status === 401 || response.status === 403) throw new Error('oMLX rejected OMLX_API_KEY.');
-    const result = await response.json().catch(error => {
+    const result = await (response.ok && onDelta ? collect(response, onDelta) : response.json()).catch(error => {
       if (!(error instanceof SyntaxError)) throw error;
       if (response.status !== 503) throw new Error(`oMLX returned HTTP ${response.status} without valid JSON.`);
     });
@@ -83,13 +113,14 @@ export async function omlxCall(route, body) {
   }
 }
 
-async function omlx({model, messages, strictSchema, request}) {
-  const {data} = await omlxCall('models');
+async function omlx({model, messages, strictSchema, request, signal, onDelta}) {
+  const {data} = await omlxCall('models', undefined, {signal});
   if (!data?.some(entry => entry.id === model)) throw new Error(`oMLX does not list the model ${model}.`);
   // structured_outputs fails with HTTP 400 when the schema cannot be enforced; response_format only warns.
   const result = await omlxCall('chat/completions', {
-    model, messages, stream: false, structured_outputs: {json: strictSchema}, ...request,
-  });
+    model, messages, ...(onDelta ? {stream: true, stream_options: {include_usage: true}} : {stream: false}),
+    structured_outputs: {json: strictSchema}, ...request,
+  }, {signal, onDelta});
   const choice = result.choices?.[0];
   const missing = 'oMLX returned no design.';
   if (!choice) throw new Error(missing);

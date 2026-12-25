@@ -62,6 +62,7 @@ test('draw rejects invalid numbers before the file is created', t => {
     ...['0', '-1', '1.5', 'two', ''].map(value => `--repeat=${value}`),
     ...['0,3', '-1', 'warm', ''].map(value => `--temperature=${value}`),
     ...['2k', '-1', '1.5', ''].map(value => `--budget=${value}`),
+    ...['1', '5', 'two', ''].map(value => `--best=${value}`),
   ]) {
     const {status, stderr} = run('draw.mjs', [...drawArgs, option], {preload: serve()});
     assert.equal(status, 2, option);

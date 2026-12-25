@@ -10,7 +10,7 @@ case ${1:-}:$# in
     task=$2
     prompt=$(jq -er --arg t $task '.[$t]' $repo/bench/coding/tasks.json) || { echo "Unknown task: $task" >&2; exit 2; }
     dir=$(mktemp -d "${TMPDIR:-/tmp}/forge-$task.XXXXXX")
-    cp $repo/{forge,vector,backends,forge.test}.mjs $repo/prism.json $dir
+    cp $repo/{forge,vector,backends,judge,best,studio,forge.test}.mjs $repo/studio.html $repo/prism.json $dir
     if [[ $task == curve ]]; then # plant the bug
       sed -i '' 's/(p.length - 2) % 6/(p.length - 2) % 3/' $dir/vector.mjs
       # Remove the one existing test that would reveal it.

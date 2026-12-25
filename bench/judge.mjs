@@ -1,35 +1,6 @@
-// Scores drawings from 1 to 5 for how well they match their brief, with a local vision model in oMLX.
-// The prompts are from SVG-Score (arXiv:2609.03806, appendix B.3), where this model ordered about 75% of pairs as people did.
-// So trust averages over many drawings, not single scores.
-import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { omlxCall } from '../backends.mjs';
-import { render } from '../vector.mjs';
-
-const model = 'Qwen3-VL-8B-Instruct-4bit';
-const system = 'You are a vision-language evaluator that thinks step-by-step. Always analyze the image first, then provide your predictions in the exact format requested.';
-const question = brief => `You are a concise evaluator of text-to-SVG faithfulness. Judge how well a generated SVG image matches its textual description.
-Task: Compare the generated image to the text description below.
-Text Description: ${brief}
-Evaluation Criteria:
-- Main objects and their presence;
-- Object attributes (shape, size, color);
-- Spatial relations and layout;
-- Counts and numbers;
-- Overall semantic match.
-Scoring Rubric (1–5):
-- 5: Very strong match; main objects, layout, and key attributes align.
-- 4: Good match; overall scene corresponds with only minor issues.
-- 3: Partial match; several core elements align but some details are wrong.
-- 2: Weak match; similar topic but multiple important errors.
-- 1: Unrelated or minimal overlap.
-Instructions: First, briefly analyze what you observe in the image and how it compares to the description. Then, provide your final score.
-Format your response as:
-<think>Your brief reasoning here</think>
-<score>X</score>
-where X is a number from 1 to 5.`;
+// Scores result files with the judge, which is right about 75% of the time. Trust averages over many drawings, not single scores.
+import { readFile, writeFile } from 'node:fs/promises';
+import { judge } from '../judge.mjs';
 
 const [mode, ...files] = process.argv.slice(2);
 if (!(mode === 'score' && files.length) && !(mode === 'agree' && files.length === 1)) {
@@ -40,29 +11,7 @@ const load = async file => (await readFile(file, 'utf8')).trim().split('\n').map
 const scoresOf = file => file.replace(/\.jsonl$/, '') + '.scores.json';
 const mean = numbers => numbers.reduce((sum, n) => sum + n, 0) / numbers.length;
 
-// macOS converts the SVG. The white background matters: transparent pixels can reach the model as black.
-async function png(scene, dir) {
-  const [svg, image] = [join(dir, 'drawing.svg'), join(dir, 'drawing.png')];
-  await writeFile(svg, render(scene).replace(/<svg[^>]*>/, tag => `${tag}<rect width="100" height="100" fill="#ffffff"/>`));
-  execFileSync('/usr/bin/sips', ['-s', 'format', 'png', svg, '--out', image], {stdio: 'pipe'});
-  return readFile(image, 'base64');
-}
-
-async function judge({brief, scene, error}, dir) {
-  if (!scene) return {score: 1, reason: error, invalid: true};
-  const result = await omlxCall('chat/completions', {model, stream: false, temperature: 0, max_tokens: 1000, messages: [
-    {role: 'system', content: system},
-    {role: 'user', content: [
-      {type: 'image_url', image_url: {url: `data:image/png;base64,${await png(scene, dir)}`}},
-      {type: 'text', text: question(brief)},
-    ]},
-  ]});
-  const {content = '', reasoning_content} = result.choices?.[0]?.message ?? {};
-  const score = content.match(/<score>\s*([1-5])\s*<\/score>/)?.[1];
-  if (!score) throw new Error(`The judge gave no score for "${brief}": ${content.slice(0, 200)}`);
-  const reason = reasoning_content || content.replace(/<score>[^]*/, '').replace(/<\/?think>/g, '');
-  return {score: Number(score), reason: reason.trim()};
-}
+const scoreRow = ({brief, scene, error}) => scene ? judge(brief, scene) : {score: 1, weighted: 1, reason: error, invalid: true};
 
 // 95% interval for the mean difference, resampling briefs because drawings of one brief are alike.
 function interval(differences) {
@@ -72,22 +21,17 @@ function interval(differences) {
 }
 
 if (mode === 'score') {
-  const dir = await mkdtemp(join(tmpdir(), 'forge-judge-'));
   const byBrief = [];
-  try {
-    for (const file of files) {
-      const scores = [];
-      for (const row of await load(file)) scores.push({brief: row.brief, repeat: row.repeat, ...await judge(row, dir)});
-      await writeFile(scoresOf(file), JSON.stringify(scores, null, 1));
-      const good = scores.filter(({score}) => score >= 4).length;
-      console.log(`${file}: mean ${mean(scores.map(s => s.score)).toFixed(2)}, scored 4 or 5: ${good}/${scores.length}, invalid: ${scores.filter(s => s.invalid).length}`);
-      for (const {brief, repeat, score, reason} of scores.filter(s => s.score <= 3).sort((a, b) => a.score - b.score).slice(0, 5)) {
-        console.log(`  ${score} ${brief.slice(0, 50)} #${repeat}: ${reason.replace(/\s+/g, ' ').slice(0, 160)}`);
-      }
-      byBrief.push(Map.groupBy(scores, s => s.brief));
+  for (const file of files) {
+    const scores = [];
+    for (const row of await load(file)) scores.push({brief: row.brief, repeat: row.repeat, ...await scoreRow(row)});
+    await writeFile(scoresOf(file), JSON.stringify(scores, null, 1));
+    const good = scores.filter(({score}) => score >= 4).length;
+    console.log(`${file}: mean ${mean(scores.map(s => s.score)).toFixed(2)}, scored 4 or 5: ${good}/${scores.length}, invalid: ${scores.filter(s => s.invalid).length}`);
+    for (const {brief, repeat, score, reason} of scores.filter(s => s.score <= 3).sort((a, b) => a.score - b.score).slice(0, 5)) {
+      console.log(`  ${score} ${brief.slice(0, 50)} #${repeat}: ${reason.replace(/\s+/g, ' ').slice(0, 160)}`);
     }
-  } finally {
-    await rm(dir, {recursive: true});
+    byBrief.push(Map.groupBy(scores, s => s.brief));
   }
   for (let i = 1; i < files.length; i++) {
     const differences = [...byBrief[0]].filter(([brief]) => byBrief[i].has(brief))

@@ -96,9 +96,32 @@ export const strictFormat = {
 
 export const messagesFor = brief => [{role: 'system', content: instructions}, {role: 'user', content: brief}];
 
-export async function generate(model, brief, {server = 'ollama', request = {}} = {}) {
+// Turns a growing answer into {thinking}, then {svg, shapes, latest} each time another shape is complete.
+function progress(onProgress) {
+  let done = 0;
+  return ({content, reasoning_content}) => {
+    if (!content.trim()) return onProgress({thinking: reasoning_content.slice(-600)});
+    const shapes = [];
+    for (const [text] of content.matchAll(/\{[^{}]*\}/g)) { // shapes contain no nested objects
+      try {
+        const shape = JSON.parse(text);
+        element(shape, 0);
+        shapes.push(shape);
+      } catch {} // reported when the whole drawing is checked
+    }
+    if (shapes.length === done || shapes.length > maxShapes) return;
+    done = shapes.length;
+    onProgress({svg: render({shapes}), shapes: done, latest: shapes.at(-1)});
+  };
+}
+
+// onProgress works with oMLX only.
+export async function generate(model, brief, {server = 'ollama', request = {}, signal, onProgress} = {}) {
   if (!brief.trim() || !model.trim()) throw new Error('Provide a model name and a non-empty design brief.');
-  const {text, usage} = await backends[server]({model, messages: messagesFor(brief), schema: format, strictSchema: strictFormat, request});
+  const {text, usage} = await backends[server]({
+    model, messages: messagesFor(brief), schema: format, strictSchema: strictFormat, request, signal,
+    onDelta: onProgress && progress(onProgress),
+  });
   try {
     const scene = JSON.parse(text);
     return {scene, svg: render(scene), usage};

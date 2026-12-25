@@ -203,6 +203,51 @@ for (const [name, response, error, text] of [
   await rejects(omlx(), error, text);
 });
 
+const chunk = (delta, finish_reason = null) => `data: ${JSON.stringify({choices: [{delta, finish_reason}]})}\n\n`;
+// Splits the text at awkward places, as a network can.
+const stream = text => new Response(new ReadableStream({start(controller) {
+  const bytes = new TextEncoder().encode(text);
+  for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+  controller.close();
+}}));
+const square = {type: 'rect', points: [10, 10, 20, 20], fill: '#112233'};
+const outside = {type: 'rect', points: [90, 90, 20, 20], fill: '#112233'};
+
+test('oMLX progress: thinking, then each finished shape', async t => {
+  useKey(t, 'test-key');
+  const text = JSON.stringify({shapes: [dot, square]});
+  offlineOmlx(t, stream(': waiting\n\n' + chunk({reasoning_content: 'héé'}) + [...text].map(content => chunk({content})).join('')
+    + chunk({}, 'stop') + 'data: {"choices":[],"usage":{"completion_tokens":9}}\n\ndata: [DONE]\n\n'));
+  const events = [];
+  const result = await generate(design, 'a cyan dot', {server: 'omlx', onProgress: event => events.push(event)});
+  assert.equal(JSON.parse(fetch.mock.calls[1].arguments[1].body).stream, true);
+  assert.deepEqual(result.scene, {shapes: [dot, square]});
+  assert.equal(result.usage.completion_tokens, 9);
+  assert.equal(events.find(event => event.thinking).thinking, 'héé');
+  assert.deepEqual(events.filter(event => event.svg), [
+    {svg: render(scene), shapes: 1, latest: dot},
+    {svg: render({shapes: [dot, square]}), shapes: 2, latest: square},
+  ]);
+});
+
+for (const [name, text, error, partial] of [
+  ['an unfinished stream', chunk({content: '{"sha'}), /connection to oMLX was lost/],
+  ['an error in the stream', chunk({content: '{"sha'}) + 'data: {"error":{"message":"out of memory"}}\n\n', /out of memory/],
+  ['a cut-off stream', chunk({content: '{"sha'}) + chunk({}, 'length') + 'data: {"choices":[],"usage":{"completion_tokens":9}}\n\n', /incomplete design/, '{"sha'],
+]) test(`oMLX progress: ${name}`, async t => {
+  useKey(t, 'test-key');
+  offlineOmlx(t, stream(text));
+  await rejects(generate(design, 'a cyan dot', {server: 'omlx', onProgress() {}}), error, partial);
+});
+
+test('oMLX progress: a shape outside the canvas is not shown, and the drawing is still rejected', async t => {
+  useKey(t, 'test-key');
+  offlineOmlx(t, stream(chunk({content: JSON.stringify({shapes: [dot, outside]})}) + chunk({}, 'stop')));
+  const shown = [];
+  await assert.rejects(generate(design, 'a cyan dot', {server: 'omlx', onProgress: event => shown.push(event.shapes)}), /shape 2: rectangle/);
+  assert.deepEqual(shown, [1]);
+});
+
 test('generate prints SVG, or the scene with --json', () => {
   const mock = `globalThis.fetch = async url => Response.json(url.endsWith('/models')
     ? {data: [{id: 'm'}]}
@@ -224,7 +269,8 @@ test('generate options: either order works, anything else prints usage', () => {
     assert.equal(stdout, '');
     assert.match(stderr, /Set OMLX_API_KEY/);
   }
-  for (const args of [['--server'], ['--server', 'other'], ['--server', 'toString'], ['--json', '--json'], ['--pdf']]) {
+  for (const args of [['--server'], ['--server', 'other'], ['--server', 'toString'], ['--json', '--json'], ['--pdf'],
+    ['--best', '4'], ...['1', '5', '2.5', 'x', ''].map(n => ['--server', 'omlx', '--best', n]), ['--server', 'omlx', '--best']]) {
     assert.equal(run(...args).status, 2, args.join(' '));
   }
 });

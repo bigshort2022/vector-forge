@@ -84,6 +84,24 @@ node bench/rate.mjs grade bench-results/hard.jsonl   # then open bench-results/r
 node bench/judge.mjs agree bench-results/hard.jsonl
 ```
 
+## Best of several versions
+
+`--best 4` draws four versions at once and keeps the one the judge scores highest. `node forge.mjs studio` shows this live.
+
+On the 12 hard briefs, one run each:
+
+- **Result:** all 12 kept drawings were valid. The winner differed from version 1, which is what a single run would have given, on 9 briefs. In a blind comparison of those 9 by the agent, the winner was better on 6, worse on 1 and tied on 2. The user has not compared them yet.
+- **Why it helps:** it mainly removes failures. Of the 48 versions, 1 was invalid and 7 scored 1 or 2.
+- **Judge scores:** version 1 averaged 4.00 and the kept drawings 4.83. This overstates the gain, because the same judge picked them.
+- **Ties:** equal scores are separated by the judge's token probabilities, but it is nearly always certain, so a choice between two drawings that both score 5 means little.
+- **Time:** a median of 76 s for four versions, against 28 s for one.
+
+To compare them yourself, blind:
+
+```bash
+node bench/rate.mjs pairs bench-results/hard-first.jsonl bench-results/hard-best4.jsonl
+```
+
 ## Not done
 
 - **Look-and-fix loop:** undecided. It depends on the user's grades for the 24 holdout drawings, and the user skipped rating.
