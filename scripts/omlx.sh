@@ -19,7 +19,7 @@ case ${1:-} in
     done
     export OMLX_BASE_PATH=$base
     exec $base/venv/bin/omlx serve --base-path $base --model-dir $base/models --no-hf-cache --headless \
-      --host 127.0.0.1 --port 8000 --memory-guard-gb 40 --max-concurrent-requests 4 \
+      --host 127.0.0.1 --port 8000 --memory-guard-gb 32 --max-concurrent-requests 4 \
       --paged-ssd-cache-dir $base/cache --paged-ssd-cache-max-size 10GB --hot-cache-max-size 0 ;;
   admin)
     [[ $# -ge 3 ]] || { echo "usage: $0 admin METHOD PATH [JSON]" >&2; exit 2; }
