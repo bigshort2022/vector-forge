@@ -1,0 +1,62 @@
+# Vector Forge
+
+Describe a drawing and get an editable SVG, made by a language model running on your own computer.
+
+The model returns a short JSON list of shapes: circles, rectangles, polygons and closed curves. Vector Forge checks every shape and writes the SVG itself, so markup from the model never reaches the file. To refine a drawing, edit the JSON and render it again.
+
+## Try it without a model
+
+You need Node 24 or newer. There are no packages to install.
+
+```sh
+git clone https://github.com/bigshort2022/vector-forge.git
+cd vector-forge
+node forge.mjs render prism.json > prism.svg
+```
+
+## Generate with Ollama
+
+Start Ollama, then use the name of a GGUF model you have installed. Cloud models are refused.
+
+```sh
+node forge.mjs generate MODEL "a lighthouse on a cliff at night" --json > lighthouse.json
+node forge.mjs render lighthouse.json > lighthouse.svg
+```
+
+Leave out `--json` to get the SVG directly.
+
+## Generate with oMLX
+
+This needs a Mac with Apple silicon and enough memory for Qwen4-35B-A3B. It was built and tested on an M4 Pro with 64 GB.
+
+Set it up with [Task 1 of the plan](docs/superpowers/plans/2026-12-23-omlx-qwen4.md#task-1-install-the-server). That task expects the `mlx-community/Qwen4-35B-A3B-4bit-text` weights to be in `~/Models/qwen4/mlx-4bit-text` already. Then start the server in one terminal:
+
+```sh
+scripts/omlx.sh start
+```
+
+And draw in another:
+
+```sh
+export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
+node forge.mjs generate qwen4:design "a lighthouse on a cliff at night" --server omlx > lighthouse.svg
+```
+
+Two features also need the vision model `Qwen3-VL-8B-Instruct-4bit` in `~/.omlx-forge/models`:
+
+- `--best 4` draws up to four versions and keeps the one the vision model says matches best.
+- `node forge.mjs studio` serves a local page at http://127.0.0.1:8765 where you can watch versions being drawn and ask for changes. Finished drawings are kept in `drawings/`.
+
+## Tests
+
+```sh
+node --test
+```
+
+The tests don't need a model or a server.
+
+## License
+
+[Creative Commons Attribution 4.0 International](LICENSE) (CC BY 4.0). You may use, share and change this work, including commercially, if you credit b33jman, link to this repository and the license, and say what you changed.
+
+The judging prompt in `judge.mjs` comes from SVG-Score ([arXiv:2609.03806](https://arxiv.org/abs/2609.03806)) and is not covered by this license.
