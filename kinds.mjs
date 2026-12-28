@@ -12,7 +12,7 @@ const flat = `Draw back to front. Coordinates start at the top left and y increa
 Define gradients once and use them as a fill or stroke "@id". Stops run from 0 to 1; angle 0 runs left to right, 90 top to bottom.
 A path's d uses only the absolute commands M L H V C Q A Z. Draw curves with C and keep joins smooth: the handles on both sides of a point lie on one line.
 Repeat the same radii, angles and outline widths, and align edges.
-Text is real type and y is its baseline. Bold capitals are about 0.7 of size wide each, lowercase letters about 0.55.`;
+Text is real type and y is its baseline. Bold capitals are about 0.7 of size wide each, lowercase letters about 0.55. Use only Latin letters, digits and common punctuation in it, no emoji or arrows.`;
 
 export const kinds = {
   logo: {
@@ -55,7 +55,7 @@ Use curves for nature, vary sizes and gaps, and use 25 to 50 shapes. Draw exactl
     advice: `${flat}
 
 MARKETING BANNER that fills a 1200 by 630 canvas from edge to edge, with margins of 72.
-Left half: a small label, a headline of 3 to 7 words on two lines as two bold text shapes of size 64 to 80, one supporting line of size 26 to 30, and a rounded button with its text centered in it. All of it starts at x=72 and ends before x=640. A line of the headline holds at most 14 characters.
+Left half: a small label, a headline of 3 to 7 words on two lines as two bold text shapes of size 64 to 80, one supporting line of size 26 to 30, and a rounded button with its text centered in it. All of it starts at x=72 and ends before x=640. A line of the headline holds at most 14 characters, or 10 in capitals.
 Right half: one bold, simple illustration of the product, from x=700 to x=1128.
 Text must contrast strongly with what is behind it. Use the brand color for the button and once in the picture.
 Use the names in the brief exactly. Do not invent prices, dates, awards or claims.`,

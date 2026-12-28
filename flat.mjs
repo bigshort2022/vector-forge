@@ -1,6 +1,7 @@
-// Flat drawings with gradients, outlines, transparency and real text.
+// Flat drawings with gradients, outlines, transparency and text.
 // Every value is checked before it is used, and no markup from the model reaches the SVG.
 import { createHash } from 'node:crypto';
+import { anchors, fonts, outline, weights } from './type.mjs';
 
 const hex = '#[0-9a-fA-F]{6}';
 const id = '[a-z0-9]{1,12}';
@@ -10,14 +11,6 @@ export const object = (properties, optional = []) => ({
   type: 'object', additionalProperties: false, properties, required: Object.keys(properties).filter(key => !optional.includes(key)),
 });
 
-// macOS draws these weights the same in browsers and in sips, which makes the judge's picture. Other weights and Futura differ.
-const fonts = {
-  sans: {family: 'Avenir Next, Segoe UI, sans-serif', regular: 400, bold: 800},
-  serif: {family: 'Georgia, serif', regular: 400, bold: 700},
-  didone: {family: 'Didot, Bodoni MT, serif', regular: 400, bold: 700},
-  slab: {family: 'Rockwell, Roboto Slab, serif', regular: 400, bold: 700},
-};
-const anchors = ['start', 'middle', 'end'];
 const maxShapes = 70;
 
 const paint = {type: 'string', pattern: `^(none|${hex}|@${id})$`};
@@ -30,11 +23,11 @@ export const flatFormat = object({
     stops: {type: 'array', minItems: 2, maxItems: 4, items: object({at: number, color: colorFormat})},
   })},
   shapes: {type: 'array', minItems: 1, maxItems: maxShapes, items: {anyOf: [
-    shape('path', {d: {type: 'string', maxLength: 1500}}),
+    shape('path', {d: {type: 'string', pattern: '^M[0-9MLHVCQAZ ,.-]{1,1500}$'}}),
     shape('rect', {x: number, y: number, w: number, h: number, r: number}),
     shape('ellipse', {cx: number, cy: number, rx: number, ry: number}),
     shape('text', {x: number, y: number, size: number, text: {type: 'string', pattern: '^[^{}]{1,80}$'},
-      font: {type: 'string', enum: Object.keys(fonts)}, weight: {type: 'string', enum: ['regular', 'bold']},
+      font: {type: 'string', enum: fonts}, weight: {type: 'string', enum: weights},
       spacing: number, anchor: {type: 'string', enum: anchors}}),
   ]}},
 });
@@ -94,10 +87,10 @@ function element(shape, paints) {
     case 'text': {
       const {x, y, size, text, font, weight, spacing, anchor} = shape;
       only(shape, [...look, 'x', 'y', 'size', 'text', 'font', 'weight', 'spacing', 'anchor']);
-      if (!Object.hasOwn(fonts, font) || !['regular', 'bold'].includes(weight) || !anchors.includes(anchor)) invalid('unknown font, weight or anchor');
+      if (!fonts.includes(font) || !weights.includes(weight) || !anchors.includes(anchor)) invalid('unknown font, weight or anchor');
       if (typeof text !== 'string' || !text.trim() || text.length > 80 || /[\p{Cc}{}]/u.test(text)) invalid('text must be 1 to 80 ordinary characters');
-      return `<text x="${measure(x)}" y="${measure(y)}" font-family="${fonts[font].family}" font-size="${measure(size, 4, 800)}" font-weight="${fonts[font][weight]}"`
-        + ` letter-spacing="${measure(spacing, -50, 200)}" text-anchor="${anchor}" ${paint.slice(0, -2)}>${escape(text)}</text>`;
+      const d = outline({text, font, weight, anchor, x: measure(x), y: measure(y), size: measure(size, 4, 800), spacing: measure(spacing, -50, 200)});
+      return `<path role="img" aria-label="${escape(text)}" d="${d}" ${paint}`; // the label keeps the words for screen readers
     }
     default: invalid('unknown type');
   }

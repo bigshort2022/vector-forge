@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { pathSteps } from './flat.mjs';
 import { kinds } from './kinds.mjs';
+import { fonts, outline, weights } from './type.mjs';
 import { generate, pickKind, render } from './vector.mjs';
 
 process.env.OMLX_API_KEY = 'test-key';
@@ -14,12 +15,13 @@ const box = {type: 'box', x: 0, y: 0, z: 0, w: 4, d: 4, h: 4, color: '#aa8866'};
 const solid = (...solids) => ({kind: '3d', size: [800, 700], concept: 'c', background: '#ffffff', solids});
 const fills = svg => [...svg.matchAll(/<g>.*?fill="(#\w+)"/g)].map(([, fill]) => fill);
 
-test('flat drawings: gradients, real text and the canvas size', () => {
+test('flat drawings: gradients, text and the canvas size', () => {
   const svg = render(logo(rect, text));
   assert.match(svg, /viewBox="0 0 512 512"/);
   const [, name] = svg.match(/<linearGradient id="(\w+)" gradientTransform="rotate\(90 0\.5 0\.5\)">/);
   assert.match(svg, new RegExp(`<rect [^>]*fill="url\\(#${name}\\)"/>`));
-  assert.match(svg, /<text [^>]*font-weight="800"[^>]*>U4AI<\/text>/);
+  assert.match(svg, /<path role="img" aria-label="U4AI" d="M[^"]+Z" fill="#112233"\/>/);
+  assert.doesNotMatch(svg, /<text|font-family/);
 });
 
 test('two drawings share a gradient name only when the gradients are equal', () => {
@@ -30,7 +32,38 @@ test('two drawings share a gradient name only when the gradients are equal', () 
 });
 
 test('text cannot add markup', () => {
-  assert.match(render(logo({...text, text: '<a href="x">&'})), />&#60;a href=&#34;x&#34;&#62;&#38;<\/text>/);
+  assert.match(render(logo({...text, text: '<a href="x">&'})), /aria-label="&#60;a href=&#34;x&#34;&#62;&#38;" d="/);
+});
+
+const line = {size: 48, spacing: 0, x: 0, y: 0};
+const left = (options, anchor) => Math.min(...pathStarts(outline({...line, ...options, anchor})));
+const pathStarts = d => [...d.matchAll(/M(-?[\d.]+)/g)].map(([, x]) => Number(x));
+
+test('text is as wide as Chromium draws it with the same fonts', () => {
+  // getComputedTextLength() at 48 pixels, without the space Chromium adds after the last letter. The pairs need kerning.
+  const widths = {
+    sans: [[470.31, 359.05], [485.77, 371.58]], serif: [[497.28, 396.48], [517.5, 404.64]],
+    didone: [[471.56, 377.86], [486.2, 387.61]], slab: [[493.73, 376.72], [502.66, 381.12]],
+  };
+  for (const font of fonts) weights.forEach((weight, i) => {
+    [{text: 'AVATAR Type & Wave'}, {text: 'WAVE LTD. ’Ty', spacing: 4}].forEach((options, j) => {
+      const at = anchor => left({...options, font, weight}, anchor);
+      const width = at('start') - at('end');
+      assert(Math.abs(width - widths[font][i][j]) < 0.1, `${font} ${weight} "${options.text}" is ${width} wide`);
+      assert(Math.abs(at('start') - at('middle') - width / 2) < 0.1);
+    });
+  });
+});
+
+test('text: every contour is closed, so outlined letters have no gaps', () => {
+  const d = outline({...line, text: 'B o', font: 'slab', weight: 'bold', anchor: 'start'});
+  assert.match(d, /^(M[^MZ]+Z){5}$/); // three contours in B, two in o
+});
+
+test('text: accents work in either form, and a missing character is named', () => {
+  const drawn = text => outline({...line, text, font: 'serif', weight: 'bold', anchor: 'start'});
+  assert.equal(drawn('Café'.normalize('NFD')), drawn('Café'.normalize('NFC')));
+  assert.throws(() => render(logo(rect, {...text, text: 'Hi 🚀'})), /^Error: Invalid shape 2: the sans font has no "🚀"/);
 });
 
 test('flat drawings reject anything outside the format, naming the shape', () => {

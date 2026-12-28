@@ -6,7 +6,7 @@ import { studio } from './studio.mjs';
 import { generate, pickKind, render } from './vector.mjs';
 
 const port = 8765;
-const usage = `Vector Forge — Node 24, no packages required
+const usage = `Vector Forge — Node 24. Run npm install once first.
 
   node forge.mjs generate MODEL "design brief" > mark.svg
   node forge.mjs generate MODEL "design brief" --json > mark.json

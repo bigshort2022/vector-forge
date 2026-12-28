@@ -6,11 +6,12 @@ The model returns a JSON list of shapes, or of solids for a 3D scene. Vector For
 
 ## Try it without a model
 
-You need Node 24 or newer. There are no packages to install.
+You need Node 24 or newer. `npm install` adds one small package, which reads fonts.
 
 ```sh
 git clone https://github.com/bigshort2022/vector-forge.git
 cd vector-forge
+npm install
 node forge.mjs render prism.json > prism.svg
 ```
 
@@ -52,6 +53,8 @@ Vector Forge picks the kind of drawing from your description. To choose it yours
 | `marketing` | A 1200 by 630 banner with a headline and a button |
 | `simple` | Flat shapes on a small canvas, as with Ollama |
 
+Text is saved as shapes, so a drawing looks the same on every computer. The fonts cover Latin letters with accents, digits and common punctuation. To change the words later, edit the JSON and render it again.
+
 Two features also need the vision model `Qwen3-VL-8B-Instruct-4bit` in `~/.omlx-forge/models`:
 
 - `--best 4` draws up to four versions and keeps the one the vision model says matches best.
@@ -69,4 +72,7 @@ The tests don't need a model or a server.
 
 [Creative Commons Attribution 4.0 International](LICENSE) (CC BY 4.0). You may use, share and change this work, including commercially, if you credit b33jman, link to this repository and the license, and say what you changed.
 
-The judging prompt in `judge.mjs` comes from SVG-Score ([arXiv:2609.03806](https://arxiv.org/abs/2609.03806)) and is not covered by this license.
+Two parts are not covered by this license:
+
+- The judging prompt in `judge.mjs` comes from SVG-Score ([arXiv:2609.03806](https://arxiv.org/abs/2609.03806)).
+- The fonts in `fonts/` are Figtree, Literata, Libre Bodoni and Aleo, under the SIL Open Font License 1.1. Each has its license next to it. `scripts/fonts.py` made these smaller copies from the originals in [Google Fonts](https://github.com/google/fonts).
