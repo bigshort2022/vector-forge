@@ -25,7 +25,7 @@
   button { cursor: pointer; background: var(--mark); }
   button.quiet { background: var(--chalk); }
   button:disabled { opacity: .5; cursor: default; }
-  .controls { display: flex; gap: .6rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: .6rem; }
   :focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; }
   #status { margin: 1.6rem 0 1rem; min-height: 1.5rem; max-width: 46rem; }
   #sheets { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2rem; align-items: start; }
@@ -60,6 +60,7 @@
     <textarea name="brief" rows="2" maxlength="2000" required>A snowman with four buttons, a purple scarf and a top hat, holding a broom in one hand</textarea>
   </label>
   <div class="controls">
+    <select name="kind" aria-label="Kind of drawing"><option value="auto" selected>Pick for me</option><option value="logo">Logo</option><option value="3d">3D scene</option><option value="illustration">Illustration</option><option value="marketing">Marketing banner</option><option value="simple">Simple shapes</option></select>
     <select name="versions" aria-label="Number of versions"><option value="2">2 versions</option><option value="3">3 versions</option><option value="4" selected>4 versions</option></select>
     <button>Draw</button>
     <button type="button" class="quiet" id="stop" hidden>Stop</button>
@@ -97,18 +98,32 @@
     return {item, art, pen, thoughts, title, note};
   }
 
-  // The drawing only grows while it streams, so add just the new shapes.
-  function show({art}, svg) {
-    for (const shape of [...parse(svg).children].slice(art.children.length)) {
+  // A flat drawing only grows while it streams, so add just the new shapes. A 3D one changes scale and order, so replace it.
+  function show({art, pen}, svg) {
+    const drawn = parse(svg), {width, height} = drawn.viewBox.baseVal;
+    art.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    pen.setAttribute('viewBox', `0 0 100 ${100 * height / width}`);
+    art.parentElement.style.aspectRatio = width / height;
+    if (drawn.hasAttribute('data-redraw')) return art.replaceChildren(...drawn.children);
+    for (const shape of [...drawn.children].slice(art.children.length)) {
       shape.classList.add('new');
       art.append(shape);
     }
   }
 
+  // The corners of a path in the newer drawings, scaled to the pen's 100 units.
+  function corners({type, d, x, y, w, h, cx, cy, rx}, unit) {
+    const points = type === 'rect' ? [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+      : type === 'ellipse' ? [[cx, cy], [cx + rx, cy]] : type === 'text' ? [[x, y]]
+      : type === 'path' ? [...d.matchAll(/([MLCQA])([^A-Z]*)/g)].map(([, , rest]) => rest.trim().split(/[ ,]+/).slice(-2).map(Number)) : [];
+    return points.map(point => point.map(value => value / unit));
+  }
+
   // Anchor points and curve handles of the shape that was just drawn.
-  function trace({pen}, {type, points: p}) {
-    const anchors = [], parts = [];
-    if (type === 'circle') anchors.push([p[0], p[1]], [p[0] + p[2], p[1]]);
+  function trace({art, pen}, shape) {
+    const {type, points: p} = shape, anchors = [], parts = [];
+    if (!p) anchors.push(...corners(shape, art.viewBox.baseVal.width / 100));
+    else if (type === 'circle') anchors.push([p[0], p[1]], [p[0] + p[2], p[1]]);
     else if (type === 'rect') anchors.push([p[0], p[1]], [p[0] + p[2], p[1]], [p[0] + p[2], p[1] + p[3]], [p[0], p[1] + p[3]]);
     else if (type === 'polygon') for (let i = 0; i < p.length; i += 2) anchors.push([p[i], p[i + 1]]);
     else {
@@ -246,12 +261,17 @@
   }
 
   // The address holds the id of the drawing on the page, so reloading brings it back.
-  async function run(brief, versions, signal) {
+  async function run(brief, versions, kind, signal) {
     const handle = board(brief, versions);
     if (location.hash) history.pushState(null, '', '/');
     status.textContent = `Drawing ${versions} versions.`;
     let finished = false;
-    await stream('/draw', {brief, versions}, signal, event => {
+    await stream('/draw', {brief, versions, kind}, signal, event => {
+      if (event.kind) {
+        const name = form.elements.kind.querySelector(`[value="${event.kind}"]`).textContent;
+        status.textContent = `Drawing ${versions} versions. Kind: ${name}.`;
+        return;
+      }
       handle(event);
       if (event.id) history.replaceState(null, '', `#${event.id}`);
       if (event.winner !== undefined) finished = true;
@@ -275,6 +295,8 @@
       const item = make('li', {}), link = make('a', {href: `#${id}`}), paper = make('div', {className: 'paper'});
       if (location.hash === `#${id}`) link.setAttribute('aria-current', 'true');
       const art = parse(svg);
+      const {width, height} = art.viewBox.baseVal;
+      paper.style.aspectRatio = width / height;
       art.setAttribute('aria-hidden', 'true');
       paper.append(art);
       link.append(paper, make('span', {className: 'brief', textContent: brief}));
@@ -350,7 +372,7 @@
   form.addEventListener('submit', event => {
     event.preventDefault();
     const data = new FormData(form);
-    start(signal => run(data.get('brief').trim(), Number(data.get('versions')), signal));
+    start(signal => run(data.get('brief').trim(), Number(data.get('versions')), data.get('kind'), signal));
   });
   stop.addEventListener('click', () => running?.abort());
   addEventListener('hashchange', visit);

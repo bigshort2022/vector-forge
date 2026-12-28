@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { best, maxVersions } from './best.mjs';
 import { openHistory } from './history.mjs';
-import { generate } from './vector.mjs';
+import { kinds } from './kinds.mjs';
+import { generate, pickKind } from './vector.mjs';
 
 const model = 'qwen4:design';
 const maxBody = 10_000;
@@ -19,12 +20,16 @@ const filled = text => typeof text === 'string' && text.trim() !== '';
 
 // Each route checks its input and returns the work to do, or nothing when the input is wrong.
 const routesFor = history => ({
-  '/draw': ({brief, versions}) => {
-    if (!filled(brief) || !Number.isInteger(versions) || versions < 1 || versions > maxVersions) return;
+  '/draw': ({brief, versions, kind = 'simple'}) => {
+    if (!filled(brief) || !['auto', 'simple', ...Object.keys(kinds)].includes(kind) || !Number.isInteger(versions) || versions < 1 || versions > maxVersions) return;
     const record = history.record(brief, versions);
-    return ({signal, onEvent}) => best(model, brief, versions, {
-      signal, onEvent: event => { if (!signal.aborted) onEvent(record(event)); },
-    });
+    return async ({signal, onEvent}) => {
+      const chosen = kind === 'auto' ? await pickKind(model, brief, {signal}) : kind;
+      if (kind === 'auto') onEvent({kind: chosen}); // shown on the page, not saved: each drawing holds its own kind
+      return best(model, brief, versions, {
+        kind: chosen, signal, onEvent: event => { if (!signal.aborted) onEvent(record(event)); },
+      });
+    };
   },
   '/fix': ({id, number, change}) => {
     if (!filled(id) || !filled(change)) return;

@@ -44,5 +44,69 @@
     "A bookshelf with three shelves: green books on top, a globe in the middle and a sleeping dog at the bottom",
     "A half-eaten pizza with exactly six slices of pepperoni, next to a glass of orange juice with a straw",
     "A lighthouse on the right, a small red boat on the left, and a rainbow joining them"
+  ],
+  "logo": [
+    "A logo for Northwind, an outdoor clothing brand",
+    "A logo for Pixel Pantry, a recipe app",
+    "A logo for Lumen, a solar energy company",
+    "A logo for Otto's Garage, a car repair shop",
+    "A logo for Kindred, a children's book publisher",
+    "A logo for Basalt, a climbing gym",
+    "A monogram logo with the letters R and K",
+    "An app icon without text for a sleep tracker"
+  ],
+  "logo-holdout": [
+    "A logo for Harbor & Finch, a small seaside bakery",
+    "A logo for Volt, an electric bike maker",
+    "A logo for Meridian Law, a law firm",
+    "An app icon without text for a plant care app"
+  ],
+  "3d": [
+    "An isometric coffee shop on a street corner with an awning, windows and outdoor tables",
+    "A 3D isometric home office with a desk, monitor, chair and bookshelf",
+    "An isometric farm with a red barn, a silo and a fence",
+    "A 3D isometric server room with racks and a control desk",
+    "An isometric playground with a slide, a swing and a sandpit",
+    "A 3D gift box with a ribbon, half open",
+    "An isometric lighthouse on a small island with a jetty",
+    "A 3D isometric kitchen with a fridge, stove and table"
+  ],
+  "3d-holdout": [
+    "An isometric petrol station with two pumps and a car",
+    "A 3D isometric bedroom with a bed, wardrobe and lamp",
+    "An isometric castle with four towers and a gate",
+    "A 3D isometric market stall with crates of fruit"
+  ],
+  "illustration": [
+    "A campfire beside a tent in a forest at night",
+    "A busy harbor with fishing boats at sunrise",
+    "A girl reading under a large tree in autumn",
+    "A lighthouse on a cliff at night with its beam shining over the sea",
+    "A train crossing a stone bridge in the mountains",
+    "A cosy bookshop window on a rainy evening",
+    "A whale swimming below a small rowing boat",
+    "A greenhouse full of tropical plants"
+  ],
+  "illustration-holdout": [
+    "A fox walking through a snowy birch forest at dusk",
+    "A hot air balloon festival over a river valley",
+    "A rooftop garden with string lights and a city behind it",
+    "A diver exploring a sunken ship"
+  ],
+  "marketing": [
+    "A launch banner for Ember Mug, a mug that keeps drinks hot",
+    "A banner for a summer sale at Coastline, a surf shop",
+    "A webinar banner: Plan Better Sprints, hosted by Taskwell",
+    "A banner for Fern & Pot, a plant delivery service",
+    "A hiring banner for Brightside, a design studio",
+    "A banner for a new running shoe called Aero One",
+    "A newsletter banner for The Slow Kitchen, a cooking blog",
+    "A banner for a city marathon in October"
+  ],
+  "marketing-holdout": [
+    "A launch banner for Nimbus, a weather app",
+    "A banner for a jazz night at the Blue Door cafe",
+    "A banner for Paws First, a dog walking service",
+    "A black friday banner for Circuit, an electronics shop"
   ]
 }

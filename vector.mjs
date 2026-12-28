@@ -1,4 +1,5 @@
-import { backends, DesignError } from './backends.mjs';
+import { backends, DesignError, omlxCall } from './backends.mjs';
+import { kinds, systemFor } from './kinds.mjs';
 
 const color = /^#[a-fA-F0-9]{6}$/;
 const maxShapes = 32;
@@ -56,7 +57,14 @@ function element(shape, index) {
   }
 }
 
+// Drawings made before there were kinds have only shapes, on a canvas of 100 by 100. They must keep rendering as they are.
 export function render(scene) {
+  if (scene?.kind !== undefined) {
+    const {kind, size, concept, ...drawn} = scene;
+    if (!Object.hasOwn(kinds, kind)) throw new Error('Unknown kind of drawing');
+    if (!Array.isArray(size) || size.length !== 2 || !size.every(n => Number.isInteger(n) && n >= 64 && n <= 4000)) throw new Error('Expected a size from 64 to 4000');
+    return kinds[kind].render(drawn, size);
+  }
   const shapes = scene?.shapes;
   if (!Array.isArray(shapes) || !shapes.length || shapes.length > maxShapes || Object.keys(scene).length !== 1) {
     throw new Error(`Expected an object containing only shapes (1–${maxShapes})`);
@@ -94,11 +102,31 @@ export const strictFormat = {
   }}},
 };
 
-export const messagesFor = (brief, revise) => [
-  {role: 'system', content: instructions},
+// kind and size are ours, so the model neither writes nor sees them.
+const drawnBy = ({kind, size, ...drawn}) => drawn;
+export const messagesFor = (brief, revise, kind = 'simple') => [
+  {role: 'system', content: kind === 'simple' ? instructions : systemFor(kind)},
   {role: 'user', content: brief},
-  ...(revise ? [{role: 'assistant', content: JSON.stringify(revise.scene)}, {role: 'user', content: changeRequest(revise.notes)}] : []),
+  ...(revise ? [{role: 'assistant', content: JSON.stringify(drawnBy(revise.scene))}, {role: 'user', content: changeRequest(revise.notes)}] : []),
 ];
+
+// Asks the model which kind of drawing a brief needs. It answers without thinking, in under a second once the model is loaded.
+export async function pickKind(model, brief, {signal} = {}) {
+  const names = Object.keys(kinds);
+  const result = await omlxCall('chat/completions', {
+    model, stream: false, temperature: 0, max_tokens: 60, thinking_budget: 0,
+    messages: [
+      {role: 'system', content: `Pick the kind of drawing the brief asks for. When unsure, pick illustration.\n${names.map(name => `${name}: ${kinds[name].about}`).join('\n')}`},
+      {role: 'user', content: brief},
+    ],
+    structured_outputs: {json: {type: 'object', additionalProperties: false, required: ['kind'], properties: {kind: {type: 'string', enum: names}}}},
+  }, {signal});
+  try {
+    const {kind} = JSON.parse(result.choices[0].message.content);
+    if (Object.hasOwn(kinds, kind)) return kind;
+  } catch {}
+  return 'illustration';
+}
 
 // The last note is the new one. Earlier ones are repeated because they can contradict the brief.
 function changeRequest(notes) {
@@ -109,7 +137,8 @@ Redraw every shape the change affects. Copy all other shapes exactly as they are
 }
 
 // Turns a growing answer into {thinking}, then {svg, shapes, latest} each time another shape is complete.
-function progress(onProgress) {
+function progress(onProgress, kind) {
+  if (kind !== 'simple') return progressOf(onProgress, kind);
   let done = 0;
   return ({content, reasoning_content}) => {
     if (!content.trim()) return onProgress({thinking: reasoning_content.slice(-600)});
@@ -127,15 +156,34 @@ function progress(onProgress) {
   };
 }
 
+// The same for the other kinds, where the concept and the gradients or background come before the list of parts.
+function progressOf(onProgress, kind) {
+  const {list, size} = kinds[kind];
+  let done = 0;
+  return ({content, reasoning_content}) => {
+    if (!content.trim()) return onProgress({thinking: reasoning_content.slice(-600)});
+    const [before, parts] = content.split(new RegExp(`,\\s*"${list}"\\s*:`));
+    if (parts === undefined) return;
+    const finished = parts.match(/\{[^{}]*\}/g) ?? []; // parts contain no nested objects, and text may not contain braces
+    if (finished.length <= done) return;
+    done = finished.length;
+    try {
+      const items = finished.map(text => JSON.parse(text));
+      onProgress({svg: render({...JSON.parse(`${before}}`), [list]: items, kind, size}), shapes: items.length, latest: items.at(-1)});
+    } catch {} // reported when the whole drawing is checked
+  };
+}
+
 // revise, {scene, notes}, changes an earlier drawing of the brief instead of starting again. onProgress works with oMLX only.
-export async function generate(model, brief, {server = 'ollama', request = {}, signal, onProgress, revise} = {}) {
+export async function generate(model, brief, {server = 'ollama', request = {}, signal, onProgress, revise, kind = revise?.scene.kind ?? 'simple'} = {}) {
   if (!brief.trim() || !model.trim()) throw new Error('Provide a model name and a non-empty design brief.');
   const {text, usage} = await backends[server]({
-    model, messages: messagesFor(brief, revise), schema: format, strictSchema: strictFormat, request, signal,
-    onDelta: onProgress && progress(onProgress),
+    model, messages: messagesFor(brief, revise, kind), schema: format, strictSchema: kind === 'simple' ? strictFormat : kinds[kind].format, request, signal,
+    onDelta: onProgress && progress(onProgress, kind),
   });
   try {
-    const scene = JSON.parse(text);
+    const drawn = JSON.parse(text);
+    const scene = kind === 'simple' ? drawn : {...drawn, kind, size: revise?.scene.size ?? kinds[kind].size};
     return {scene, svg: render(scene), usage};
   } catch (error) {
     throw new DesignError(error.message, {usage, text});

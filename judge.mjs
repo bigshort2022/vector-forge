@@ -36,7 +36,8 @@ async function png(scene) {
   const dir = await mkdtemp(join(tmpdir(), 'forge-judge-'));
   try {
     const [svg, image] = [join(dir, 'drawing.svg'), join(dir, 'drawing.png')];
-    await writeFile(svg, render(scene).replace(/<svg[^>]*>/, tag => `${tag}<rect width="100" height="100" fill="#ffffff"/>`));
+    // sips misreads sizes in percent, so the background needs the numbers.
+    await writeFile(svg, render(scene).replace(/<svg[^>]*viewBox="0 0 (\d+) (\d+)"[^>]*>/, (tag, width, height) => `${tag}<rect width="${width}" height="${height}" fill="#ffffff"/>`));
     await promisify(execFile)('/usr/bin/sips', ['-s', 'format', 'png', svg, '--out', image]);
     return await readFile(image, 'base64');
   } finally {

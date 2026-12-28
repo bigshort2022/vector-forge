@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { backends } from './backends.mjs';
 import { best, maxVersions } from './best.mjs';
+import { kinds } from './kinds.mjs';
 import { studio } from './studio.mjs';
-import { generate, render } from './vector.mjs';
+import { generate, pickKind, render } from './vector.mjs';
 
 const port = 8765;
 const usage = `Vector Forge — Node 24, no packages required
@@ -11,6 +12,7 @@ const usage = `Vector Forge — Node 24, no packages required
   node forge.mjs generate MODEL "design brief" --json > mark.json
   node forge.mjs generate qwen4:design "design brief" --server omlx > mark.svg
   node forge.mjs generate qwen4:design "design brief" --server omlx --best 4 > mark.svg
+  node forge.mjs generate qwen4:design "design brief" --server omlx --kind logo > logo.svg
   node forge.mjs studio
   node forge.mjs render mark.json > mark.svg
   node forge.mjs render prism.json > prism.svg
@@ -20,6 +22,8 @@ With --server omlx it uses oMLX on 127.0.0.1:8000. Before generating:
   scripts/omlx.sh start                            (in another terminal)
   export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
 To install oMLX, follow Task 1 in docs/superpowers/plans/2026-12-23-omlx-qwen4.md.
+--kind is logo, 3d, illustration, marketing, simple (flat shapes, as with Ollama) or auto, which lets
+the model pick and is the default with oMLX.
 --best N draws 2 to ${maxVersions} versions and keeps the one a second local model says matches best.
 Studio shows that happening on http://127.0.0.1:${port}, and redraws any version with a change
 you ask for. It keeps every finished drawing in the drawings folder. Both need macOS and oMLX.
@@ -33,9 +37,10 @@ function options(args) {
     if (args[i] === '--json' && !found.json) found.json = true;
     else if (args[i] === '--server' && !found.server && Object.hasOwn(backends, args[i+1] ?? '')) found.server = args[++i];
     else if (args[i] === '--best' && !found.best && Number(args[i+1]) >= 2 && Number(args[i+1]) <= maxVersions && /^\d$/.test(args[i+1])) found.best = Number(args[++i]);
+    else if (args[i] === '--kind' && !found.kind && ['auto', 'simple', ...Object.keys(kinds)].includes(args[i+1])) found.kind = args[++i];
     else return;
   }
-  return found.best && found.server !== 'omlx' ? undefined : found;
+  return (found.best || found.kind) && found.server !== 'omlx' ? undefined : found;
 }
 
 const [command, ...args] = process.argv.slice(2);
@@ -46,7 +51,11 @@ try {
   } else if (command === 'render' && args.length === 1) {
     process.stdout.write(render(JSON.parse(await readFile(args[0], 'utf8'))));
   } else if (command === 'generate' && args.length >= 2 && flags) {
-    const {scene, svg, winner, score} = flags.best ? await best(args[0], args[1], flags.best) : await generate(args[0], args[1], {server: flags.server});
+    const [model, brief] = args;
+    const wanted = flags.kind ?? (flags.server === 'omlx' ? 'auto' : 'simple');
+    const kind = wanted === 'auto' ? await pickKind(model, brief) : wanted;
+    if (wanted === 'auto') console.error(`Drawing this as: ${kind}. Use --kind to choose another.`);
+    const {scene, svg, winner, score} = flags.best ? await best(model, brief, flags.best, {kind}) : await generate(model, brief, {server: flags.server, kind});
     if (flags.best) console.error(`Kept version ${winner + 1} of ${flags.best}, scored ${score ?? 'nothing'} out of 5.`);
     if (flags.json) console.log(JSON.stringify(scene, null, 2));
     else process.stdout.write(svg);

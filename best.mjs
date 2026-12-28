@@ -7,7 +7,7 @@ export const maxVersions = 4; // the oMLX server runs at most this many requests
 // Draws several versions of a brief at once in oMLX and returns the one the judge likes best, with all versions.
 // onEvent receives {version, ...} with one of: thinking, or svg, shapes and latest while drawing; then done, svg and scene, or error;
 // then score, weighted and reason. The last event is {winner}.
-export async function best(model, brief, versions, {request, signal, onEvent = () => {}} = {}) {
+export async function best(model, brief, versions, {kind, request, signal, onEvent = () => {}} = {}) {
   const stop = new AbortController(); // a server failure in one version ends the others
   const signals = AbortSignal.any([stop.signal, ...(signal ? [signal] : [])]);
   const each = async work => {
@@ -21,7 +21,7 @@ export async function best(model, brief, versions, {request, signal, onEvent = (
   const drawings = await each(async version => {
     try {
       const {scene, svg, usage} = await generate(model, brief, {
-        server: 'omlx', request, signal: signals, onProgress: progress => onEvent({version, ...progress}),
+        server: 'omlx', kind, request, signal: signals, onProgress: progress => onEvent({version, ...progress}),
       });
       onEvent({version, done: true, svg, scene});
       return {scene, svg, usage};

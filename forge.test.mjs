@@ -253,7 +253,7 @@ test('generate prints SVG, or the scene with --json', () => {
     ? {data: [{id: 'm'}]}
     : {choices: [{message: {content: ${JSON.stringify(JSON.stringify(scene))}}}]});`;
   const run = (...args) => execFileSync(process.execPath, [
-    '--import', `data:text/javascript,${encodeURIComponent(mock)}`, 'forge.mjs', 'generate', 'm', 'brief', '--server', 'omlx', ...args,
+    '--import', `data:text/javascript,${encodeURIComponent(mock)}`, 'forge.mjs', 'generate', 'm', 'brief', '--server', 'omlx', '--kind', 'simple', ...args,
   ], {cwd: new URL('.', import.meta.url), encoding: 'utf8', env: {...process.env, OMLX_API_KEY: 'test-key'}});
   assert.equal(run(), render(scene));
   assert.deepEqual(JSON.parse(run('--json')), scene);

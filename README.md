@@ -2,7 +2,7 @@
 
 Describe a drawing and get an editable SVG, made by a language model running on your own computer.
 
-The model returns a short JSON list of shapes: circles, rectangles, polygons and closed curves. Vector Forge checks every shape and writes the SVG itself, so markup from the model never reaches the file. To refine a drawing, edit the JSON and render it again.
+The model returns a JSON list of shapes, or of solids for a 3D scene. Vector Forge checks every part and writes the SVG itself, so markup from the model never reaches the file. To refine a drawing, edit the JSON and render it again.
 
 ## Try it without a model
 
@@ -23,7 +23,7 @@ node forge.mjs generate MODEL "a lighthouse on a cliff at night" --json > lighth
 node forge.mjs render lighthouse.json > lighthouse.svg
 ```
 
-Leave out `--json` to get the SVG directly.
+Leave out `--json` to get the SVG directly. Ollama models draw simple flat shapes; the kinds below need oMLX.
 
 ## Generate with oMLX
 
@@ -41,6 +41,16 @@ And draw in another:
 export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
 node forge.mjs generate qwen4:design "a lighthouse on a cliff at night" --server omlx > lighthouse.svg
 ```
+
+Vector Forge picks the kind of drawing from your description. To choose it yourself, add `--kind`:
+
+| Kind | Draws |
+|---|---|
+| `logo` | One simple mark, with the name set in real type |
+| `3d` | An isometric scene with perspective and shading worked out by the program |
+| `illustration` | A layered scene with light, shadow and gradients |
+| `marketing` | A 1200 by 630 banner with a headline and a button |
+| `simple` | Flat shapes on a small canvas, as with Ollama |
 
 Two features also need the vision model `Qwen3-VL-8B-Instruct-4bit` in `~/.omlx-forge/models`:
 
