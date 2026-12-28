@@ -21,7 +21,7 @@ Generate uses an installed local GGUF model in Ollama on 127.0.0.1:11434.
 With --server omlx it uses oMLX on 127.0.0.1:8000. Before generating:
   scripts/omlx.sh start                            (in another terminal)
   export OMLX_API_KEY=$(<~/.omlx-forge/api-key)
-To install oMLX, follow Task 1 in docs/superpowers/plans/2026-12-23-omlx-qwen4.md.
+To install oMLX, follow "Set up once" in README.md.
 --kind is logo, 3d, illustration, marketing, simple (flat shapes, as with Ollama) or auto, which lets
 the model pick and is the default with oMLX.
 --best N draws 2 to ${maxVersions} versions and keeps the one a second local model says matches best.

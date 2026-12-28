@@ -30,7 +30,38 @@ Leave out `--json` to get the SVG directly. Ollama models draw simple flat shape
 
 This needs a Mac with Apple silicon and enough memory for Qwen4-35B-A3B. It was built and tested on an M4 Pro with 64 GB.
 
-Set it up with [Task 1 of the plan](docs/superpowers/plans/2026-12-23-omlx-qwen4.md#task-1-install-the-server). That task expects the `mlx-community/Qwen4-35B-A3B-4bit-text` weights to be in `~/Models/qwen4/mlx-4bit-text` already. Then start the server in one terminal:
+### Set up once
+
+You need [`uv`](https://docs.astral.sh/uv/), the Hugging Face CLI (`hf`) and about 60 GB of free disk space. Install oMLX and create a key for it:
+
+```sh
+mkdir -p ~/.omlx-forge/models && chmod 700 ~/.omlx-forge
+wheel=omlx-0.8.9-cp312-cp312-macosx_15_0_universal2.whl
+curl -fL -o ~/.omlx-forge/$wheel https://github.com/jundot/omlx/releases/download/v0.8.9/$wheel
+echo "2483ead24e549df4f30262b856c5433b15f6e4a0330f8b024879a1f47aac410d  $HOME/.omlx-forge/$wheel" | shasum -a 256 -c
+uv venv --python 3.12 ~/.omlx-forge/venv
+uv pip install --python ~/.omlx-forge/venv/bin/python "omlx[grammar] @ file://$HOME/.omlx-forge/$wheel"
+(umask 077; openssl rand -hex 32 > ~/.omlx-forge/api-key)
+```
+
+Stop if the checksum line does not end in `OK`. Then download the drawing model (35 GB) and the vision model that compares versions (5 GB):
+
+```sh
+hf download unsloth/Qwen4-35B-A3B-MLX-4bit --local-dir ~/.omlx-forge/models/Qwen4-35B-A3B-MLX-4bit
+hf download mlx-community/Qwen3-VL-8B-Instruct-4bit --local-dir ~/.omlx-forge/models/Qwen3-VL-8B-Instruct-4bit
+```
+
+Start the server with `scripts/omlx.sh start`, and in another terminal give it the settings for drawing:
+
+```sh
+M=Qwen4-35B-A3B-MLX-4bit
+scripts/omlx.sh admin PUT models/$M/settings '{"model_alias":"qwen4","temperature":1.0,"top_p":0.95,"top_k":20,"min_p":0.0,"presence_penalty":0.0,"repetition_penalty":1.0,"force_sampling":false,"qwen4_ple_ssd_offload":true,"mtp_enabled":false,"dflash_enabled":false,"trust_remote_code":false}'
+scripts/omlx.sh admin POST models/$M/profiles '{"name":"design","display_name":"Design","api_name":"design","expose_as_model":true,"settings":{"temperature":1.0,"top_p":0.95,"top_k":20,"min_p":0.0,"presence_penalty":0.0,"repetition_penalty":1.0,"force_sampling":false,"enable_thinking":true,"thinking_budget_enabled":true,"thinking_budget_tokens":2000,"max_tokens":12000,"max_context_window":32768}}'
+```
+
+### Draw
+
+Start the server in one terminal:
 
 ```sh
 scripts/omlx.sh start
@@ -55,7 +86,7 @@ Vector Forge picks the kind of drawing from your description. To choose it yours
 
 Text is saved as shapes, so a drawing looks the same on every computer. The fonts cover Latin letters with accents, digits and common punctuation. To change the words later, edit the JSON and render it again.
 
-Two features also need the vision model `Qwen3-VL-8B-Instruct-4bit` in `~/.omlx-forge/models`:
+Two features also use the vision model:
 
 - `--best 4` draws up to four versions and keeps the one the vision model says matches best.
 - `node forge.mjs studio` serves a local page at http://127.0.0.1:8765 where you can watch versions being drawn and ask for changes. Finished drawings are kept in `drawings/`.

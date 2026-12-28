@@ -207,8 +207,6 @@ When a check fails, the model gets the list and one chance to fix it through the
 
 **Part C: the self-check.** Show the model its own picture and let it improve the drawing once. Keep the new version only if it passes the checks and wins the comparison. Offer it as `--polish` and as a button in Studio, because it adds 35–100 s.
 
-**Also needed:** the README's setup still points to the older text-only weights, which cannot see images. Update it to `unsloth/Qwen4-35B-A3B-MLX-4bit`.
-
 **Done when:** over the 16 logo and marketing tuning briefs, drawn twice, no kept drawing has a missing name, touching text or text outside the margins; and the user prefers polished drawings in at least 13 of 16 pairs.
 
 # Step 5: Brand kits
